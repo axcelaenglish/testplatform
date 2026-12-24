@@ -20,6 +20,8 @@ export type GeminiVoiceName = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
 
 export type ExamFormId = 'Form A' | 'Form B' | 'Form C' | 'Form D' | 'Form E';
 
+export type TestMode = 'standard' | 'comprehensive';
+
 export interface ImageChoiceOption {
   id: string;
   label: string;
@@ -32,6 +34,8 @@ export interface QuestionItem {
   formId?: ExamFormId;
   tier: CoreTier;
   skill: ObjectiveSkill;
+  subSkill?: 'grammar' | 'vocabulary';
+  passageGroupId?: string;
   type: QuestionType;
   prompt: string;
   contextText?: string;
@@ -50,6 +54,7 @@ export interface ObjectiveAnswerRecord {
   questionId: string;
   tier: CoreTier;
   skill: ObjectiveSkill;
+  subSkill?: 'grammar' | 'vocabulary';
   type: QuestionType;
   prompt: string;
   learningPoint: string;
@@ -65,6 +70,16 @@ export interface TierBlockResult {
   accuracy: number; // 0-100
   passed: boolean;
   answers: ObjectiveAnswerRecord[];
+}
+
+export interface TripleCheckSummary {
+  floorConfirmed: boolean;
+  ceilingConfirmed: boolean;
+  crossSkillValidated: boolean;
+  crossSkillExtraItems: number;
+  crossSkillNoteVi?: string;
+  grammarAccuracyPct?: number;
+  vocabularyAccuracyPct?: number;
 }
 
 export interface Part1Result {
@@ -88,6 +103,8 @@ export interface Part1Result {
   }[];
   totalQuestionsAnswered: number;
   totalCorrect: number;
+  testMode?: TestMode;
+  tripleCheck?: TripleCheckSummary;
   integrity?: {
     examForm: string;
     tabSwitches: number;
@@ -233,6 +250,7 @@ export interface TestSubmission {
   diagnosticReport: DiagnosticReport;
   webhookStatus: 'not_configured' | 'synced' | 'failed';
   webhookMessage?: string;
+  testMode?: TestMode;
   status: 'completed';
   createdAtIso: string;
 }
@@ -246,6 +264,7 @@ export interface CandidateInvite {
   organization: string;
   pin: string; // 6-digit random numeric PIN
   examForm: CandidateExamFormChoice;
+  testMode?: TestMode; // 'standard' (25-35m) or 'comprehensive' (50-60m, 85-100 items)
   status: 'pending' | 'sent' | 'completed';
   createdAtIso: string;
   sentAtIso?: string;

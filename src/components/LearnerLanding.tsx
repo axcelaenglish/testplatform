@@ -1,26 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
-import {
-  ArrowRight,
-  CheckCircle2,
-  Headphones,
-  KeyRound,
-  Loader2,
-  Mic,
-  Pause,
-  ShieldCheck,
-  Volume2,
-} from 'lucide-react';
+import { Loader2, Pause, Volume2 } from 'lucide-react';
 import axcelaLogo from '../assets/axcela-logo.png';
 import { useSpeechAudio } from '../hooks/useSpeechAudio';
 import { verifyCandidatePin } from '../services/storageService';
-import { ExamFormId } from '../types';
+import { ExamFormId, TestMode } from '../types';
+import { getSavedComprehensiveSession } from './ComprehensiveTestView';
 
 interface LearnerLandingProps {
   user: User | null;
   questionCount: number;
   demoMode: boolean;
   requirePin?: boolean;
+  isAdminMode?: boolean;
   onToggleDemoMode: (next: boolean) => void;
   onSignIn: () => void;
   onStartExam: (profile: {
@@ -29,6 +21,7 @@ interface LearnerLandingProps {
     organization: string;
     assignedExamForm?: ExamFormId;
     inviteId?: string;
+    testMode: TestMode;
   }) => void;
 }
 
@@ -37,10 +30,12 @@ export function LearnerLanding({
   questionCount,
   demoMode,
   requirePin = false,
+  isAdminMode = false,
   onToggleDemoMode,
   onStartExam,
 }: LearnerLandingProps) {
   const [checkInMode, setCheckInMode] = useState<'pin' | 'open'>('pin');
+  const [guestTestMode, setGuestTestMode] = useState<TestMode>('standard');
   const [learnerName, setLearnerName] = useState(user?.displayName || '');
   const [learnerEmail, setLearnerEmail] = useState(user?.email || '');
   const [pinCode, setPinCode] = useState('');
@@ -48,7 +43,10 @@ export function LearnerLanding({
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState('');
 
-  // Auto-read ?email=... and ?pin=... from invite URL
+  const savedSession = learnerEmail.trim()
+    ? getSavedComprehensiveSession(learnerEmail.trim())
+    : null;
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -120,6 +118,7 @@ export function LearnerLanding({
               ? result.invite.examForm
               : undefined,
           inviteId: result.invite.id,
+          testMode: result.invite.testMode || 'standard',
         });
       } finally {
         setVerifying(false);
@@ -127,7 +126,6 @@ export function LearnerLanding({
       return;
     }
 
-    // Open / Guest mode
     if (!learnerName.trim() || !learnerEmail.trim()) {
       setError('Vui lòng nhập họ tên và địa chỉ email để bắt đầu.');
       return;
@@ -137,14 +135,15 @@ export function LearnerLanding({
       learnerName: learnerName.trim(),
       learnerEmail: learnerEmail.trim(),
       organization: organization.trim(),
+      testMode: guestTestMode,
     });
   };
 
   return (
-    <main className="max-w-[1280px] mx-auto px-6 py-10 lg:py-12">
+    <main className="max-w-[1160px] mx-auto px-6 py-10 lg:py-12">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
-        {/* Left Column: Axcela Branded Assessment Overview */}
-        <section className="lg:col-span-7 flex flex-col justify-between bg-white border border-slate-200 rounded-xl p-8 lg:p-10 shadow-xs">
+        {/* Left Column: Clean, Authoritative Exam Brief */}
+        <section className="lg:col-span-7 flex flex-col justify-between bg-white border border-slate-200 rounded-xl p-8 lg:p-10">
           <div>
             <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
               <img
@@ -152,113 +151,100 @@ export function LearnerLanding({
                 alt="Axcela — Confidence for Life"
                 className="h-10 w-auto object-contain"
               />
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#E6F5EE] text-[#0E7C4B]">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>CEFR Pre-A1 to C1 · 5 Randomized Forms</span>
+              <span className="px-3 py-1 rounded-full text-xs font-medium bg-[#E6F5EE] text-[#0E7C4B]">
+                CEFR Pre-A1 – C1
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-3">
-              <span className="font-semibold text-[#13294B]">Adult General &amp; Workplace English</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono-tabular">10 CEFR Bands</span>
-              <span aria-hidden="true">·</span>
-              <span>Cambridge &amp; Oxford Calibrated</span>
-            </div>
-
-            <h1 className="font-display text-3xl lg:text-4xl font-bold tracking-tight text-[#13294B] leading-tight max-w-2xl [text-wrap:balance] mb-4">
-              Axcela English Placement Test (CEPT)
-            </h1>
-
-            <p className="text-base text-slate-600 leading-relaxed max-w-2xl mb-8">
-              Bài đánh giá năng lực Tiếng Anh thích ứng theo chuẩn CEFR dành cho người đi làm &amp;
-              doanh nghiệp. Hệ thống tự động điều chỉnh độ khó theo trình độ thực tế qua 2 phần thi
-              chuẩn quốc tế.
+            <p className="text-xs font-medium text-slate-500 mb-2">
+              Tiếng Anh giao tiếp &amp; công sở cho người đi làm · Chuẩn Cambridge &amp; Oxford
             </p>
 
-            {/* Two-Part Architecture Overview */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-6 border-t border-slate-100">
-              <div className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/80">
-                <div className="flex items-center gap-2 text-sm font-semibold text-[#13294B] mb-2">
-                  <Headphones className="w-4 h-4 text-[#0E7C4B] shrink-0" />
-                  <span>Part 1. Adaptive Objective Test</span>
-                </div>
-                <p className="text-xs text-slate-600 leading-relaxed mb-3">
-                  Đánh giá thích ứng 3 kỹ năng: Listening (kèm nghe chọn ảnh thực tế), Reading, và
-                  Use of English với giọng đọc tự nhiên chuẩn bản xứ.
+            <h1 className="text-3xl lg:text-[34px] font-bold tracking-tight text-[#13294B] leading-tight mb-4">
+              Axcela English Placement Test
+            </h1>
+
+            <p className="text-[15px] text-slate-600 leading-relaxed max-w-2xl mb-8">
+              Bài kiểm tra đầu vào thích ứng giúp xác định chính xác trình độ Tiếng Anh hiện tại của
+              bạn trên thang CEFR từ Pre-A1 đến C1 qua đầy đủ 4 kỹ năng: Nghe, Đọc, Ngữ pháp &amp;
+              Từ vựng, và Nói.
+            </p>
+
+            {/* Structure Overview */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-6 border-t border-slate-100">
+              <div className="p-4 rounded-lg bg-slate-50 border border-slate-200/80">
+                <p className="text-xs font-semibold uppercase tracking-wide text-[#0E7C4B] mb-1">
+                  Phần 1
                 </p>
-                <p className="text-[11px] font-medium text-slate-500">
-                  50–95s / câu · Tối đa 25 phút · Nghe tối đa 2 lần
+                <p className="text-sm font-semibold text-[#13294B] mb-1.5">
+                  Nghe, Đọc &amp; Ngữ pháp – Từ vựng
+                </p>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Độ khó tự động điều chỉnh theo câu trả lời thực tế. Mỗi đoạn âm thanh được nghe tối
+                  đa 2 lần.
                 </p>
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/80">
-                <div className="flex items-center gap-2 text-sm font-semibold text-[#13294B] mb-2">
-                  <Mic className="w-4 h-4 text-[#0E7C4B] shrink-0" />
-                  <span>Part 2. Integrated Speaking</span>
-                </div>
-                <p className="text-xs text-slate-600 leading-relaxed mb-3">
-                  4 chặng chuẩn Oxford: Phỏng vấn khởi động, Tin nhắn thoại công sở, Thuyết trình so
-                  sánh 2 bức ảnh, và Hỏi đáp phản biện thích ứng cùng AI.
+              <div className="p-4 rounded-lg bg-slate-50 border border-slate-200/80">
+                <p className="text-xs font-semibold uppercase tracking-wide text-[#0E7C4B] mb-1">
+                  Phần 2
                 </p>
-                <p className="text-[11px] font-medium text-slate-500">
-                  Chuẩn bị &amp; Nói tự động (~10 phút) · Chấm Audio + Transcript
+                <p className="text-sm font-semibold text-[#13294B] mb-1.5">
+                  Đánh giá Kỹ năng Nói (Speaking)
+                </p>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Phỏng vấn ngắn, tin nhắn thoại công sở, trình bày theo hình ảnh và trao đổi mở
+                  rộng theo trình độ.
                 </p>
               </div>
             </div>
 
-            {/* Proctored Integrity Notice */}
-            <div className="mt-6 pt-5 border-t border-slate-100 flex items-start gap-3 text-xs text-slate-600">
-              <ShieldCheck className="w-4 h-4 text-[#0E7C4B] mt-0.5 shrink-0" />
-              <p className="leading-relaxed">
-                <strong className="text-[#13294B]">Lưu ý phòng thi trực tuyến:</strong> Dùng máy
-                tính/laptop (Chrome/Edge), bật loa &amp; micro ở nơi yên tĩnh. Thao tác chuyển tab,
-                copy/paste sẽ được hệ thống ghi nhận tự động trong báo cáo kết quả.
-              </p>
+            {/* Exam Notes */}
+            <div className="mt-6 pt-5 border-t border-slate-100 text-xs text-slate-600 space-y-1.5">
+              <p className="font-semibold text-[#13294B]">Lưu ý trước khi bắt đầu:</p>
+              <ul className="list-disc pl-4 space-y-1 leading-relaxed">
+                <li>Sử dụng máy tính/laptop với trình duyệt Chrome hoặc Microsoft Edge.</li>
+                <li>Chuẩn bị tai nghe/loa và micro hoạt động tốt ở không gian yên tĩnh.</li>
+                <li>Hạn chế chuyển tab trình duyệt trong quá trình làm bài.</li>
+              </ul>
             </div>
           </div>
 
           {/* Bottom Metric Strip */}
           <div className="grid grid-cols-3 gap-6 pt-7 mt-7 border-t border-slate-100">
             <div>
-              <p className="font-mono-tabular text-2xl font-bold text-[#13294B]">25–35 min</p>
-              <p className="text-xs text-slate-500 mt-1">Tổng thời lượng dự kiến</p>
+              <p className="font-mono-tabular text-xl font-bold text-[#13294B]">25–60 phút</p>
+              <p className="text-xs text-slate-500 mt-0.5">Tùy chế độ bài thi</p>
             </div>
             <div>
-              <p className="font-mono-tabular text-2xl font-bold text-[#13294B]">
-                {questionCount} items
+              <p className="font-mono-tabular text-xl font-bold text-[#13294B]">4 kỹ năng</p>
+              <p className="text-xs text-slate-500 mt-0.5">Nghe · Đọc · Ngữ pháp · Nói</p>
+            </div>
+            <div>
+              <p className="font-mono-tabular text-xl font-bold text-[#0E7C4B]">
+                {isAdminMode ? `${questionCount} câu` : 'Pre-A1 – C1'}
               </p>
-              <p className="text-xs text-slate-500 mt-1">Ngân hàng câu hỏi CEFR</p>
-            </div>
-            <div>
-              <p className="font-mono-tabular text-2xl font-bold text-[#0E7C4B]">5 forms</p>
-              <p className="text-xs text-slate-500 mt-1">Đề trộn ngẫu nhiên A–E</p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {isAdminMode ? 'Ngân hàng chuẩn CEFR' : 'Thang đo quốc tế'}
+              </p>
             </div>
           </div>
         </section>
 
-        {/* Right Column: Candidate Check-In (Email + PIN or Open Mode) */}
-        <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-8 flex flex-col justify-between shadow-xs">
+        {/* Right Column: Candidate Check-In */}
+        <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-8 flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between gap-2 mb-1.5">
-              <h2 className="font-display text-xl font-bold text-[#13294B]">
-                Đăng nhập làm bài
-              </h2>
-              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0E7C4B] bg-[#E6F5EE] px-2.5 py-0.5 rounded-full">
-                <KeyRound className="w-3 h-3" />
-                <span>Candidate Check-In</span>
-              </span>
-            </div>
+            <h2 className="text-xl font-bold text-[#13294B] mb-1">Đăng nhập làm bài</h2>
             <p className="text-xs text-slate-500 mb-5">
-              Kiểm tra âm thanh và nhập Email + Mã PIN 6 số do Axcela gửi để bắt đầu.
+              Kiểm tra âm thanh và nhập Email + Mã PIN 6 số do Axcela gửi.
             </p>
 
-            {/* Quick Examiner Voice Sound Check */}
+            {/* Quick Speaker Check */}
             <div className="mb-5 p-3.5 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-[#13294B]">Kiểm tra Loa / Tai nghe</p>
                 <p className="text-xs text-slate-500 truncate">
-                  Nghe thử giọng đọc giám khảo trước khi thi
+                  Nghe thử giọng đọc trước khi vào bài thi
                 </p>
               </div>
               <button
@@ -314,7 +300,7 @@ export function LearnerLanding({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Thi tự do / Guest
+                  Thi tự do
                 </button>
               </div>
             )}
@@ -345,7 +331,7 @@ export function LearnerLanding({
                       htmlFor="pinCode"
                       className="block text-xs font-medium text-slate-700 mb-1.5"
                     >
-                      Mã PIN truy cập (6 chữ số) <span className="text-red-500">*</span>
+                      Mã PIN (6 chữ số) <span className="text-red-500">*</span>
                     </label>
                     <input
                       id="pinCode"
@@ -354,8 +340,8 @@ export function LearnerLanding({
                       required
                       value={pinCode}
                       onChange={(e) => setPinCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                      placeholder="VD: 482915"
-                      className="w-full px-3.5 py-2.5 text-base font-mono-tabular font-bold tracking-[0.25em] text-[#13294B] bg-[#F8FAFC] border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0E7C4B]/25 focus:border-[#0E7C4B]"
+                      placeholder="Nhập 6 chữ số"
+                      className="w-full px-3.5 py-2.5 text-base font-mono-tabular font-bold tracking-[0.25em] placeholder:font-sans placeholder:font-normal placeholder:tracking-normal placeholder:text-sm text-[#13294B] bg-[#F8FAFC] border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0E7C4B]/25 focus:border-[#0E7C4B]"
                     />
                   </div>
                   <div>
@@ -363,14 +349,14 @@ export function LearnerLanding({
                       htmlFor="learnerNamePin"
                       className="block text-xs font-medium text-slate-700 mb-1.5"
                     >
-                      Họ và tên (nếu muốn cập nhật)
+                      Họ và tên (tùy chọn)
                     </label>
                     <input
                       id="learnerNamePin"
                       type="text"
                       value={learnerName}
                       onChange={(e) => setLearnerName(e.target.value)}
-                      placeholder="Tự động điền theo tài khoản hoặc nhập tên bạn"
+                      placeholder="Tự động lấy theo thông tin đã đăng ký"
                       className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#13294B]/20 focus:border-[#13294B]"
                     />
                   </div>
@@ -400,18 +386,57 @@ export function LearnerLanding({
                       htmlFor="organization"
                       className="block text-xs font-medium text-slate-700 mb-1.5"
                     >
-                      Công ty / Mã lớp (Tùy chọn)
+                      Công ty / Mã lớp (tùy chọn)
                     </label>
                     <input
                       id="organization"
                       type="text"
                       value={organization}
                       onChange={(e) => setOrganization(e.target.value)}
-                      placeholder="VD: Cohort Q1-2027 / Operations"
+                      placeholder="VD: Cohort Q1-2027"
                       className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#13294B]/20 focus:border-[#13294B]"
                     />
                   </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                      Chọn chế độ bài thi
+                    </label>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setGuestTestMode('standard')}
+                        className={`p-2.5 rounded-lg border text-left transition-colors ${
+                          guestTestMode === 'standard'
+                            ? 'border-[#13294B] bg-[#13294B]/5 text-[#13294B] font-semibold'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        <p className="font-semibold">Chuẩn nhanh</p>
+                        <p className="text-[11px] font-normal text-slate-500">25–35 phút</p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGuestTestMode('comprehensive')}
+                        className={`p-2.5 rounded-lg border text-left transition-colors ${
+                          guestTestMode === 'comprehensive'
+                            ? 'border-[#0E7C4B] bg-[#ECFDF5] text-[#0A663D] font-semibold'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        <p className="font-semibold">Toàn diện</p>
+                        <p className="text-[11px] font-normal text-slate-500">50–60 phút</p>
+                      </button>
+                    </div>
+                  </div>
                 </>
+              )}
+
+              {savedSession && (
+                <div className="p-3 bg-[#ECFDF5] border border-[#0E7C4B]/30 rounded-lg text-xs text-[#0A663D]">
+                  <strong>Phát hiện phiên thi đang làm dở trong ngày:</strong> Hệ thống sẽ tự động
+                  tiếp tục từ vị trí bạn đã lưu.
+                </div>
               )}
 
               {error && (
@@ -423,51 +448,43 @@ export function LearnerLanding({
               <button
                 type="submit"
                 disabled={verifying}
-                className="w-full mt-2 inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#13294B] rounded-lg hover:bg-[#0C1C36] transition-colors disabled:opacity-60"
+                className="w-full mt-2 px-5 py-3 text-sm font-semibold text-white bg-[#13294B] rounded-lg hover:bg-[#0C1C36] transition-colors disabled:opacity-60"
               >
-                {verifying ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Đang xác thực mã PIN...</span>
-                  </>
-                ) : (
-                  <>
-                    <span>
-                      {checkInMode === 'pin' || requirePin
-                        ? 'Xác thực & Bắt đầu làm bài'
-                        : 'Bắt đầu bài thi (CEPT)'}
-                    </span>
-                    <ArrowRight className="w-4 h-4 shrink-0" />
-                  </>
-                )}
+                {verifying
+                  ? 'Đang xác thực mã PIN...'
+                  : checkInMode === 'pin' || requirePin
+                  ? 'Xác thực & Bắt đầu làm bài'
+                  : 'Bắt đầu làm bài'}
               </button>
             </form>
           </div>
 
-          {/* Optional Demo Mode Switch */}
-          <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between gap-4">
-            <div>
-              <p className="text-xs font-medium text-slate-700">Chế độ Demo Offline</p>
-              <p className="text-[11px] text-slate-500">
-                Dùng giọng trình duyệt &amp; chấm mẫu khi test nhanh không cần Gemini API
-              </p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={demoMode}
-              onClick={() => onToggleDemoMode(!demoMode)}
-              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                demoMode ? 'bg-[#0E7C4B]' : 'bg-slate-200'
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                  demoMode ? 'translate-x-6' : 'translate-x-1'
+          {/* Demo Mode Switch — ONLY shown in Admin preview mode, never shown to real test-takers */}
+          {isAdminMode && (
+            <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium text-slate-700">Chế độ Demo (Admin)</p>
+                <p className="text-[11px] text-slate-500">
+                  Dùng giọng trình duyệt khi kiểm tra nhanh không gọi API
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={demoMode}
+                onClick={() => onToggleDemoMode(!demoMode)}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                  demoMode ? 'bg-[#0E7C4B]' : 'bg-slate-200'
                 }`}
-              />
-            </button>
-          </div>
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                    demoMode ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+          )}
         </section>
       </div>
     </main>

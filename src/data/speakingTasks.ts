@@ -1,4 +1,4 @@
-import { CEFRBand, CEFR_BAND_ORDER, SpeakingPhotoOption, SpeakingTaskItem } from '../types';
+import { CEFRBand, CEFR_BAND_ORDER, SpeakingPhotoOption, SpeakingTaskItem, TestMode } from '../types';
 import { SCENE_IMAGES } from './questionBank';
 
 export const WELLBEING_PHOTO_OPTIONS_SET_A: SpeakingPhotoOption[] = [
@@ -115,7 +115,8 @@ function bandIndex(band: CEFRBand): number {
  */
 export function buildIntegratedSpeakingPlan(
   anchorBand: CEFRBand,
-  photoSetChoice?: 'A' | 'B'
+  photoSetChoice?: 'A' | 'B',
+  testMode: TestMode = 'standard'
 ): SpeakingTaskItem[] {
   const idx = bandIndex(anchorBand);
   const isBeginner = idx === 0; // Pre-A1 / Beginner
@@ -416,6 +417,45 @@ export function buildIntegratedSpeakingPlan(
       isDynamicFollowUp: true,
     }
   );
+
+  if (testMode === 'comprehensive') {
+    const boundaryPrompt = isBeginner
+      ? 'Tell me about one thing you want to learn or improve in your English this year. Why is it useful for you?'
+      : isLowerBand
+      ? 'When you have a busy week at work, how do you decide which task to finish first? Give a short example.'
+      : isMidBand
+      ? 'If your manager asked you to lead a small project with a tight deadline, what two challenges would you expect and how would you handle them?'
+      : 'When an organization introduces a major new technology or policy, resistance from experienced staff is common. How should leaders balance rapid modernization with team buy-in?';
+
+    tasks.push({
+      id: 'sp-p4-3',
+      assetId: 'S-CEFR-P4-03',
+      part: 4,
+      partLabel: 'Part 4 — Boundary Confirmation & Extended Response',
+      itemNumber: 7,
+      diagnosticLevel: isBeginner
+        ? 'Pre-A1 → A1'
+        : isLowerBand
+        ? 'A2 → A2+'
+        : isMidBand
+        ? 'B1+ → B2'
+        : 'B2+ → C1',
+      assessed: true,
+      prompt: boundaryPrompt,
+      audioScript: boundaryPrompt,
+      audioVoice: 'Charon',
+      audioStyle: isBeginner
+        ? 'Warm, encouraging speaking examiner at slow, clear pace'
+        : 'Senior international speaking examiner conducting a final CEFR boundary check',
+      audioSpeakerLabel: 'Examiner Final Boundary Check',
+      prepSeconds: 10,
+      responseSeconds: isBeginner ? 30 : isLowerBand ? 35 : 45,
+      expectedEvidence:
+        'Sustained spontaneous reasoning under mild cognitive load; confirms ceiling fluency, lexical precision, and grammatical control.',
+      assessorFocus:
+        'Final CEFR boundary confirmation across Pronunciation, Fluency, Lexical Resource, and Spoken Grammar.',
+    });
+  }
 
   return tasks;
 }

@@ -39,6 +39,7 @@ interface StoredCandidateInvite {
   organization: string;
   pin: string;
   examForm: string;
+  testMode?: string;
   status: 'pending' | 'sent' | 'completed';
   createdAtIso: string;
   sentAtIso?: string;
@@ -803,11 +804,12 @@ Evaluate ALL parts thoroughly, transcribe & score every Speaking item in itemEva
    * Allows axcelaenglish/lms to create a candidate test account with a random 6-digit PIN.
    */
   app.post('/api/v1/candidates', requireLmsApiKey, (req, res) => {
-    const { email, fullName, organization, examForm, pin, ccEmails, note } = req.body as {
+    const { email, fullName, organization, examForm, testMode, pin, ccEmails, note } = req.body as {
       email?: string;
       fullName?: string;
       organization?: string;
       examForm?: string;
+      testMode?: string;
       pin?: string;
       ccEmails?: string[];
       note?: string;
@@ -820,7 +822,13 @@ Evaluate ALL parts thoroughly, transcribe & score every Speaking item in itemEva
     }
 
     const allowedForms = new Set(['AUTO', 'Form A', 'Form B', 'Form C', 'Form D', 'Form E']);
-    const resolvedForm = examForm && allowedForms.has(examForm) ? examForm : 'AUTO';
+    const resolvedMode = testMode === 'comprehensive' ? 'comprehensive' : 'standard';
+    const resolvedForm =
+      resolvedMode === 'comprehensive'
+        ? 'AUTO'
+        : examForm && allowedForms.has(examForm)
+        ? examForm
+        : 'AUTO';
     const resolvedName =
       (fullName || '').trim() ||
       cleanEmail
@@ -835,6 +843,7 @@ Evaluate ALL parts thoroughly, transcribe & score every Speaking item in itemEva
       organization: (organization || '').trim(),
       pin: (pin || '').replace(/\D/g, '').slice(0, 8) || generateServerPin(6),
       examForm: resolvedForm,
+      testMode: resolvedMode,
       status: 'pending',
       createdAtIso: new Date().toISOString(),
       ...(Array.isArray(ccEmails) && ccEmails.length > 0 ? { ccEmails } : {}),

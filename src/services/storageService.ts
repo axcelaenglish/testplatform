@@ -35,7 +35,7 @@ import {
 } from './audioStore';
 
 const LS_SUBMISSIONS_KEY = 'cefr_platform_submissions_v1';
-const LS_QUESTION_BANK_KEY = 'cefr_platform_question_bank_v3';
+const LS_QUESTION_BANK_KEY = 'cefr_platform_question_bank_v4';
 const LS_SETTINGS_KEY = 'cefr_platform_settings_v1';
 const LS_INVITES_KEY = 'axcela_candidate_invites_v1';
 

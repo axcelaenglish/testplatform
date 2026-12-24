@@ -25,6 +25,7 @@ import {
   CandidateExamFormChoice,
   CandidateInvite,
   PlatformSettings,
+  TestMode,
   TestSubmission,
 } from '../types';
 import {
@@ -62,11 +63,13 @@ export function AdminCandidateAccess({
   const [orgInput, setOrgInput] = useState('');
   const [pinInput, setPinInput] = useState(() => generateRandomPin(6));
   const [examFormChoice, setExamFormChoice] = useState<CandidateExamFormChoice>('AUTO');
+  const [testModeChoice, setTestModeChoice] = useState<TestMode>('standard');
 
   // Bulk paste input
   const [bulkText, setBulkText] = useState('');
   const [bulkOrg, setBulkOrg] = useState('');
   const [bulkForm, setBulkForm] = useState<CandidateExamFormChoice>('AUTO');
+  const [bulkTestMode, setBulkTestMode] = useState<TestMode>('standard');
 
   // CC & Public URL
   const [ccInput, setCcInput] = useState(settings.defaultCcEmails || '');
@@ -179,7 +182,8 @@ export function AdminCandidateAccess({
       fullName: fallbackName,
       organization: orgInput.trim(),
       pin: pinInput.trim() || generateRandomPin(6),
-      examForm: examFormChoice,
+      examForm: testModeChoice === 'comprehensive' ? 'AUTO' : examFormChoice,
+      testMode: testModeChoice,
       status: 'pending',
       createdAtIso: new Date().toISOString(),
       ccEmails: ccEmails.length > 0 ? ccEmails : undefined,
@@ -192,9 +196,13 @@ export function AdminCandidateAccess({
     setPinInput(generateRandomPin(6));
     setNotice({
       type: 'success',
-      text: `Đã tạo tài khoản cho ${newInvite.email} · Mã PIN: ${newInvite.pin} (${
-        newInvite.examForm === 'AUTO' ? 'Đề ngẫu nhiên A–E' : newInvite.examForm
-      }).`,
+      text: `Đã tạo tài khoản cho ${newInvite.email} · Mã PIN: ${newInvite.pin} · ${
+        newInvite.testMode === 'comprehensive'
+          ? 'Bản Toàn Diện (50–60p)'
+          : newInvite.examForm === 'AUTO'
+          ? 'Bản Nhanh · Đề ngẫu nhiên A–E'
+          : `Bản Nhanh · ${newInvite.examForm}`
+      }.`,
     });
   };
 
@@ -231,7 +239,8 @@ export function AdminCandidateAccess({
         fullName,
         organization: org,
         pin: generateRandomPin(6),
-        examForm: bulkForm,
+        examForm: bulkTestMode === 'comprehensive' ? 'AUTO' : bulkForm,
+        testMode: bulkTestMode,
         status: 'pending',
         createdAtIso: new Date().toISOString(),
         ccEmails: ccEmails.length > 0 ? ccEmails : undefined,
@@ -697,29 +706,51 @@ export function AdminCandidateAccess({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Chọn bộ đề (Exam Form)
-                </label>
-                <select
-                  value={examFormChoice}
-                  onChange={(e) => setExamFormChoice(e.target.value as CandidateExamFormChoice)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#13294B]/20 focus:border-[#13294B]"
-                >
-                  <option value="AUTO">
-                    Tự động ngẫu nhiên (Form A–E) — Khuyên dùng chống lộ đề
-                  </option>
-                  {EXAM_FORMS.map((f) => (
-                    <option key={f} value={f}>
-                      Chỉ định cố định: {f}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Chế độ bài thi
+                  </label>
+                  <select
+                    value={testModeChoice}
+                    onChange={(e) => setTestModeChoice(e.target.value as TestMode)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#13294B]/20 focus:border-[#13294B]"
+                  >
+                    <option value="standard">Chuẩn nhanh (25–35p · ~40 câu)</option>
+                    <option value="comprehensive">
+                      Toàn diện (50–60p · 85–100 câu · Khóa 3 lớp)
                     </option>
-                  ))}
-                </select>
-                <p className="text-[11px] text-slate-500 mt-1">
-                  Mặc định để <strong>Tự động (Auto)</strong> để hệ thống tự trộn 5 bộ đề A–E cho
-                  từng người. Chỉ cần chọn cố định khi học viên thi lại (tránh trùng đề cũ).
-                </p>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Chọn bộ đề (Exam Form)
+                  </label>
+                  <select
+                    value={testModeChoice === 'comprehensive' ? 'AUTO' : examFormChoice}
+                    disabled={testModeChoice === 'comprehensive'}
+                    onChange={(e) => setExamFormChoice(e.target.value as CandidateExamFormChoice)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white disabled:bg-slate-100 disabled:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#13294B]/20 focus:border-[#13294B]"
+                  >
+                    <option value="AUTO">
+                      {testModeChoice === 'comprehensive'
+                        ? 'Kho Toàn Diện (308 câu · Khóa 3 lớp)'
+                        : 'Tự động ngẫu nhiên (Form A–E)'}
+                    </option>
+                    {EXAM_FORMS.map((f) => (
+                      <option key={f} value={f}>
+                        Chỉ định cố định: {f}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
+              <p className="text-[11px] text-slate-500">
+                {testModeChoice === 'comprehensive'
+                  ? 'Bản Toàn Diện gồm 4 chặng (Use of Language → Reading → Listening → Speaking), có Trạm dừng nghỉ, Lưu làm tiếp trong ngày và Biểu đồ Radar 4 kỹ năng.'
+                  : 'Mặc định để Tự động (Auto) để tự trộn 5 bộ đề A–E chống lộ đề. Chỉ chọn cố định khi học viên thi lại.'}
+              </p>
 
               <button
                 type="submit"
@@ -748,7 +779,7 @@ export function AdminCandidateAccess({
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     Công ty / Lớp mặc định
@@ -763,14 +794,30 @@ export function AdminCandidateAccess({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Chế độ bài thi
+                  </label>
+                  <select
+                    value={bulkTestMode}
+                    onChange={(e) => setBulkTestMode(e.target.value as TestMode)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#13294B]"
+                  >
+                    <option value="standard">Chuẩn nhanh (25–35p)</option>
+                    <option value="comprehensive">Toàn diện (50–60p)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Bộ đề cho nhóm này
                   </label>
                   <select
-                    value={bulkForm}
+                    value={bulkTestMode === 'comprehensive' ? 'AUTO' : bulkForm}
+                    disabled={bulkTestMode === 'comprehensive'}
                     onChange={(e) => setBulkForm(e.target.value as CandidateExamFormChoice)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#13294B]"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white disabled:bg-slate-100 focus:outline-none focus:border-[#13294B]"
                   >
-                    <option value="AUTO">Tự động ngẫu nhiên (Form A–E)</option>
+                    <option value="AUTO">
+                      {bulkTestMode === 'comprehensive' ? 'Kho 308 câu' : 'Auto (A–E)'}
+                    </option>
                     {EXAM_FORMS.map((f) => (
                       <option key={f} value={f}>
                         Cố định: {f}
@@ -1129,15 +1176,21 @@ export function AdminCandidateAccess({
                         </div>
                       </td>
                       <td className="py-3 px-3">
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium ${
-                            inv.examForm === 'AUTO'
-                              ? 'bg-slate-100 text-slate-700'
-                              : 'bg-[#13294B]/10 text-[#13294B]'
-                          }`}
-                        >
-                          {inv.examForm === 'AUTO' ? 'Auto (A–E)' : inv.examForm}
-                        </span>
+                        {inv.testMode === 'comprehensive' ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#E6F5EE] text-[#0E7C4B]">
+                            Toàn diện (50–60p)
+                          </span>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                              inv.examForm === 'AUTO'
+                                ? 'bg-slate-100 text-slate-700'
+                                : 'bg-[#13294B]/10 text-[#13294B]'
+                            }`}
+                          >
+                            Nhanh · {inv.examForm === 'AUTO' ? 'Auto' : inv.examForm}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-3">
                         {inv.status === 'completed' ? (

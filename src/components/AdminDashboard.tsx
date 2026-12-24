@@ -8,7 +8,6 @@ import {
   Database,
   Download,
   FileJson,
-  FlaskConical,
   KeyRound,
   Loader2,
   Lock,
@@ -54,6 +53,7 @@ import {
   TestSubmission,
 } from '../types';
 import { AdminCandidateAccess } from './AdminCandidateAccess';
+import { AdminQuestionBank } from './AdminQuestionBank';
 import { SpeakingAudioClipPlayer } from './SpeakingAudioClipPlayer';
 
 interface AdminDashboardProps {
@@ -458,9 +458,11 @@ export function AdminDashboard({
     downloadJsonFile('cefr_question_bank_template.json', template);
   };
 
-  const handleImportJson = async () => {
+  const handleImportJson = async (rawText?: string, mode?: 'merge' | 'replace') => {
     setBankStatusMsg(null);
-    if (!importJsonText.trim()) {
+    const sourceText = rawText ?? importJsonText;
+    const effectiveMode = mode ?? importMode;
+    if (!sourceText.trim()) {
       setBankStatusMsg({
         type: 'error',
         text: 'Please paste a JSON array or upload a .json file first.',
@@ -469,7 +471,7 @@ export function AdminDashboard({
     }
 
     try {
-      const parsed = JSON.parse(importJsonText);
+      const parsed = JSON.parse(sourceText);
       if (!Array.isArray(parsed) || parsed.length === 0) {
         throw new Error('JSON must be a non-empty array of question objects.');
       }
@@ -519,7 +521,7 @@ export function AdminDashboard({
       });
 
       const nextBank =
-        importMode === 'replace'
+        effectiveMode === 'replace'
           ? validated
           : [
               ...questionBank.filter((q) => !validated.some((v) => v.id === q.id)),
@@ -1319,7 +1321,6 @@ export function AdminDashboard({
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          <FlaskConical className="w-3.5 h-3.5" />
           <span>Test Anywhere</span>
         </button>
         <button
@@ -1484,597 +1485,31 @@ export function AdminDashboard({
         </section>
       )}
 
-      {/* ==================== TAB 2: FULL QUESTION BANK INSPECTOR & MANAGER ==================== */}
+      {/* ==================== TAB 2: LEAN GROUPED QUESTION BANK ==================== */}
       {activeTab === 'bank' && (
-        <div className="space-y-6">
-          {/* 5 Zero-Overlap Parallel Exam Forms Strip */}
-          <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display text-base font-semibold text-slate-900">
-                  5 Zero-Overlap Parallel Exam Forms (40 Items Each · 200 Total)
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Progressive CEFR weighting: Pre-A1 (3L + 3R) → A1 (3L + 2R + 1 Grammar) → A2/B1
-                  (2L + 2R + 2 UoE) → B2/C1 (2L + 2R + 4 Use of English). Click any form to inspect
-                  its 40 unique items.
-                </p>
-              </div>
-              {bankFormFilter !== 'ALL' && (
-                <button
-                  type="button"
-                  onClick={() => setBankFormFilter('ALL')}
-                  className="text-xs font-semibold text-[#13294B] hover:underline"
-                >
-                  Show All 5 Forms ({questionBank.length})
-                </button>
-              )}
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              {formSummaryMatrix.map((f) => {
-                const isSelected = bankFormFilter === f.formId;
-                return (
-                  <button
-                    key={f.formId}
-                    type="button"
-                    onClick={() => setBankFormFilter(isSelected ? 'ALL' : f.formId)}
-                    className={`p-3.5 rounded-lg border text-left transition-colors ${
-                      isSelected
-                        ? 'border-[#13294B] bg-[#13294B]/6 ring-1 ring-[#13294B]'
-                        : 'border-slate-200 bg-slate-50/50 hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono-tabular text-sm font-bold text-[#13294B]">
-                        {f.formId}
-                      </span>
-                      <span className="font-mono-tabular text-xs font-semibold text-slate-900">
-                        {f.total} items
-                      </span>
-                    </div>
-                    <p className="text-[11px] font-mono-tabular text-slate-500 mt-1">
-                      L:{f.listening} · R:{f.reading} · UoE:{f.use_of_english}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Tier Coverage Matrix + Quick Tier Live Test */}
-          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display text-base font-semibold text-slate-900">
-                  CEFR Tier Coverage Matrix{' '}
-                  {bankFormFilter !== 'ALL' ? `(${bankFormFilter})` : '(All 5 Forms Combined)'}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Lower tiers focus on Listening & Reading; B2 & C1 expand to 8 items with 4 Use of
-                  English (Grammar, Collocations, Word Formation, Register).
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowImportPanel((v) => !v)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#13294B] bg-[#13294B]/8 rounded-lg hover:bg-[#13294B]/15"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{showImportPanel ? 'Hide JSON Import' : 'Bulk Import JSON'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDownloadTemplate}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
-                >
-                  <FileJson className="w-3.5 h-3.5" />
-                  <span>JSON Template</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => downloadJsonFile('cefr_question_bank_export.json', questionBank)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Export JSON</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={savingBank}
-                  onClick={() => void handleResetBank()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset ({DEFAULT_QUESTION_BANK.length})</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-sm">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-                    <th className="py-2.5 px-6">Core Tier</th>
-                    <th className="py-2.5 px-4 text-right">Per-Form Blueprint</th>
-                    <th className="py-2.5 px-4 text-right">Listening</th>
-                    <th className="py-2.5 px-4 text-right">Reading</th>
-                    <th className="py-2.5 px-4 text-right">Use of English</th>
-                    <th className="py-2.5 px-4 text-right">Total</th>
-                    <th className="py-2.5 px-6 text-right">Live Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 font-mono-tabular">
-                  {tierSkillMatrix.map((row) => (
-                    <tr key={row.tier} className="hover:bg-slate-50/70">
-                      <td className="py-2.5 px-6 font-semibold text-[#13294B]">{row.tier}</td>
-                      <td className="py-2.5 px-4 text-right text-xs text-slate-500">
-                        {row.blueprint.listening}L · {row.blueprint.reading}R ·{' '}
-                        {row.blueprint.use_of_english}UoE ({row.blueprint.total})
-                      </td>
-                      <td className="py-2.5 px-4 text-right text-slate-700">{row.listening}</td>
-                      <td className="py-2.5 px-4 text-right text-slate-700">{row.reading}</td>
-                      <td className="py-2.5 px-4 text-right text-slate-700">
-                        {row.use_of_english}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-semibold text-slate-900">
-                        {row.total}
-                      </td>
-                      <td className="py-2.5 px-6 text-right font-sans">
-                        <div className="inline-flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setBankTierFilter(row.tier)}
-                            className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
-                          >
-                            Filter
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              stopAdminAudio();
-                              onTestTierBlock(
-                                row.tier,
-                                bankFormFilter === 'ALL' ? undefined : bankFormFilter
-                              );
-                            }}
-                            className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-[#13294B] rounded-md hover:bg-[#0C1C36]"
-                          >
-                            <Play className="w-3 h-3" />
-                            <span>
-                              Test {bankFormFilter === 'ALL' ? row.tier : `${bankFormFilter} ${row.tier}`}
-                            </span>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          {/* Collapsible Bulk JSON Import */}
-          {showImportPanel && (
-            <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <h2 className="font-display text-base font-semibold text-slate-900">
-                    Bulk Import Questions (JSON Array)
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Upload or paste batches of 30–150+ questions. Validated and synced to Firestore
-                    automatically.
-                  </p>
-                </div>
-                <label className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer">
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Load .json File</span>
-                  <input
-                    type="file"
-                    accept=".json,application/json"
-                    onChange={handleFileUpload}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-
-              <textarea
-                rows={6}
-                value={importJsonText}
-                onChange={(e) => setImportJsonText(e.target.value)}
-                placeholder='Paste JSON array here, e.g. [{"id":"b2-r-10","tier":"B2","skill":"reading","type":"mcq","prompt":"...","options":[...],"correctAnswer":"...","learningPoint":"...","explanation":"..."}]'
-                className="w-full p-3.5 font-mono-tabular text-xs text-slate-800 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#13294B]/20 focus:border-[#13294B]"
-              />
-
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-4 text-xs text-slate-700">
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="importMode"
-                      checked={importMode === 'merge'}
-                      onChange={() => setImportMode('merge')}
-                    />
-                    <span>Merge with existing bank</span>
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="importMode"
-                      checked={importMode === 'replace'}
-                      onChange={() => setImportMode('replace')}
-                    />
-                    <span>Replace entire bank</span>
-                  </label>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={savingBank}
-                  onClick={() => void handleImportJson()}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-[#13294B] rounded-lg hover:bg-[#0C1C36] transition-colors disabled:bg-slate-300"
-                >
-                  {savingBank ? 'Saving...' : 'Validate & Import JSON'}
-                </button>
-              </div>
-            </section>
-          )}
-
-          {bankStatusMsg && (
-            <div
-              className={`px-4 py-3 rounded-lg border text-xs font-medium ${
-                bankStatusMsg.type === 'success'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  : 'bg-red-50 border-red-200 text-red-800'
-              }`}
-            >
-              {bankStatusMsg.text}
-            </div>
-          )}
-
-          {audioError && (
-            <div className="px-4 py-3 rounded-lg border bg-amber-50 border-amber-200 text-amber-900 text-xs flex items-center justify-between">
-              <span>Audio audition note: {audioError}</span>
-              <button
-                type="button"
-                onClick={() => setAudioError(null)}
-                className="font-semibold underline"
-              >
-                Dismiss
-              </button>
-            </div>
-          )}
-
-          {/* Full Question Inspector List (All Questions Visible with Full Media, Script, Key & Live Test) */}
-          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="p-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-              <div className="relative flex-1 min-w-[240px] max-w-md">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={bankSearch}
-                  onChange={(e) => setBankSearch(e.target.value)}
-                  placeholder="Search prompt, audio script, passage, learning point, or ID..."
-                  className="w-full pl-9 pr-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#13294B]"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="Filter by Exam Form"
-                  value={bankFormFilter}
-                  onChange={(e) => setBankFormFilter(e.target.value as ExamFormId | 'ALL')}
-                  className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg"
-                >
-                  <option value="ALL">All 5 Forms ({questionBank.length})</option>
-                  {EXAM_FORMS.map((f) => (
-                    <option key={f} value={f}>
-                      {f} ({questionBank.filter((q) => inferFormIdFromQuestion(q) === f).length})
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  aria-label="Filter by CEFR Tier"
-                  value={bankTierFilter}
-                  onChange={(e) => setBankTierFilter(e.target.value as CoreTier | 'ALL')}
-                  className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg"
-                >
-                  <option value="ALL">All Tiers</option>
-                  {CORE_TIER_ORDER.map((t) => (
-                    <option key={t} value={t}>
-                      Tier {t}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  aria-label="Filter by Skill"
-                  value={bankSkillFilter}
-                  onChange={(e) => setBankSkillFilter(e.target.value as ObjectiveSkill | 'ALL')}
-                  className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg"
-                >
-                  <option value="ALL">All Skills</option>
-                  <option value="listening">Listening</option>
-                  <option value="reading">Reading</option>
-                  <option value="use_of_english">Use of English</option>
-                </select>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !expandAllDetails;
-                    setExpandAllDetails(next);
-                    setExpandedIds({});
-                  }}
-                  className="px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 whitespace-nowrap"
-                >
-                  {expandAllDetails ? 'Collapse All Details' : 'Expand All Details'}
-                </button>
-              </div>
-            </div>
-
-            <div className="px-5 py-2.5 bg-slate-50 border-b border-slate-200 text-xs text-slate-600 flex items-center justify-between">
-              <span>
-                Showing <strong className="font-mono-tabular text-slate-900">{filteredBank.length}</strong>{' '}
-                of {questionBank.length} calibrated items
-              </span>
-              {(bankFormFilter !== 'ALL' ||
-                bankTierFilter !== 'ALL' ||
-                bankSkillFilter !== 'ALL' ||
-                bankSearch) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBankFormFilter('ALL');
-                    setBankTierFilter('ALL');
-                    setBankSkillFilter('ALL');
-                    setBankSearch('');
-                  }}
-                  className="text-[#13294B] font-medium hover:underline"
-                >
-                  Clear filters
-                </button>
-              )}
-            </div>
-
-            <div className="divide-y divide-slate-200">
-              {filteredBank.map((q, index) => {
-                const expanded = isQuestionExpanded(q.id);
-                const isPlaying = playingAudioId === q.id;
-                const isLoadingAudio = loadingAudioId === q.id;
-                const itemForm = inferFormIdFromQuestion(q);
-
-                return (
-                  <article key={q.id} className="p-5 hover:bg-slate-50/40 transition-colors">
-                    {/* Question Header Row */}
-                    <div className="flex flex-wrap items-start justify-between gap-4">
-                      <div className="space-y-1 min-w-0 flex-1">
-                        <p className="text-xs font-mono-tabular text-slate-500">
-                          <span className="text-slate-400 mr-1.5">#{index + 1}</span>
-                          {itemForm && (
-                            <>
-                              <span className="font-semibold text-slate-800">{itemForm}</span> ·{' '}
-                            </>
-                          )}
-                          <span className="font-bold text-[#13294B]">{q.tier}</span> ·{' '}
-                          <span className="font-medium text-slate-700">
-                            {SKILL_DISPLAY[q.skill]}
-                          </span>{' '}
-                          · {TYPE_DISPLAY[q.type]} · {q.id}
-                          {q.audioVoice ? ` · Voice: ${q.audioVoice}` : ''}
-                        </p>
-                        <h3 className="text-sm font-semibold text-slate-900 leading-snug">
-                          {q.prompt}
-                        </h3>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            stopAdminAudio();
-                            onTestSingleQuestion(q);
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#13294B] rounded-md hover:bg-[#0C1C36] transition-colors"
-                        >
-                          <Play className="w-3 h-3" />
-                          <span>Test Item Live</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => toggleQuestionExpanded(q.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
-                        >
-                          {expanded ? (
-                            <>
-                              <ChevronUp className="w-3.5 h-3.5" />
-                              <span>Hide</span>
-                            </>
-                          ) : (
-                            <>
-                              <ChevronDown className="w-3.5 h-3.5" />
-                              <span>Inspect</span>
-                            </>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Delete question ${q.id}`}
-                          onClick={() => void handleDeleteQuestion(q.id)}
-                          className="p-1.5 text-slate-400 hover:text-red-600"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Expanded Full Question Details */}
-                    {expanded && (
-                      <div className="mt-4 pt-4 border-t border-slate-100 space-y-4">
-                        {/* Audio Script + Live Natural Gemini TTS Audition */}
-                        {q.audioScript && (
-                          <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5">
-                                <Volume2 className="w-3.5 h-3.5 text-[#13294B]" />
-                                <span>
-                                  Audio Script ({q.audioVoice || 'Kore'}
-                                  {q.audioStyle ? ` · ${q.audioStyle}` : ''})
-                                </span>
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => void handlePlayQuestionAudio(q)}
-                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
-                                  isPlaying
-                                    ? 'bg-slate-900 text-white'
-                                    : 'bg-white border border-slate-300 text-slate-800 hover:bg-slate-100'
-                                }`}
-                              >
-                                {isLoadingAudio ? (
-                                  <>
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                    <span>Generating Voice...</span>
-                                  </>
-                                ) : isPlaying ? (
-                                  <>
-                                    <Square className="w-3 h-3" />
-                                    <span>Stop Audio</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Play className="w-3 h-3" />
-                                    <span>Play Natural Audio</span>
-                                  </>
-                                )}
-                              </button>
-                            </div>
-                            <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line">
-                              “{q.audioScript}”
-                            </p>
-                          </div>
-                        )}
-
-                        {/* Reading / Cloze Context Passage */}
-                        {q.contextText && (
-                          <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
-                            <p className="text-xs font-semibold text-slate-700">
-                              Reading / Context Passage
-                            </p>
-                            <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line">
-                              {q.contextText}
-                            </p>
-                          </div>
-                        )}
-
-                        {/* Image Choice Options (4-Photo Grid) */}
-                        {q.imageOptions && q.imageOptions.length > 0 && (
-                          <div className="space-y-1.5">
-                            <p className="text-xs font-semibold text-slate-700">
-                              Image Options (Shuffled automatically per exam form)
-                            </p>
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                              {q.imageOptions.map((img) => {
-                                const isKey = img.id === q.correctAnswer;
-                                return (
-                                  <div
-                                    key={img.id}
-                                    className={`rounded-lg border overflow-hidden ${
-                                      isKey
-                                        ? 'border-emerald-500 ring-1 ring-emerald-500 bg-emerald-50/40'
-                                        : 'border-slate-200 bg-white'
-                                    }`}
-                                  >
-                                    <div className="aspect-[16/10] bg-slate-100 overflow-hidden">
-                                      <img
-                                        src={img.imageUrl}
-                                        alt={img.alt}
-                                        className="w-full h-full object-cover"
-                                        loading="lazy"
-                                      />
-                                    </div>
-                                    <div className="p-2 text-xs">
-                                      <p className="font-semibold text-slate-900">
-                                        {img.id}. {img.label}
-                                      </p>
-                                      {isKey && (
-                                        <p className="text-[11px] font-semibold text-emerald-700 mt-0.5">
-                                          Correct Key
-                                        </p>
-                                      )}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* MCQ / Cloze Options */}
-                        {q.options && q.options.length > 0 && (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            {q.options.map((opt, oIdx) => {
-                              const isKey = opt === q.correctAnswer;
-                              const letter = String.fromCharCode(65 + oIdx);
-                              return (
-                                <div
-                                  key={`${q.id}-opt-${oIdx}`}
-                                  className={`px-3 py-2 rounded-md border text-xs flex items-start gap-2 ${
-                                    isKey
-                                      ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950 font-medium'
-                                      : 'bg-white border-slate-200 text-slate-700'
-                                  }`}
-                                >
-                                  <span className="font-mono-tabular font-semibold shrink-0">
-                                    {letter}.
-                                  </span>
-                                  <span>{opt}</span>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        {/* Key, Accepted Variants, Learning Point & Academic Explanation */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs bg-slate-50/70 p-3.5 rounded-lg border border-slate-200/80">
-                          <div className="space-y-1">
-                            <p className="text-slate-600">
-                              <span className="font-semibold text-slate-800">Answer Key: </span>
-                              <span className="font-mono-tabular font-semibold text-emerald-700">
-                                {q.correctAnswer}
-                              </span>
-                            </p>
-                            {q.acceptedVariants && q.acceptedVariants.length > 0 && (
-                              <p className="text-slate-600">
-                                <span className="font-semibold text-slate-800">
-                                  Accepted Variants:{' '}
-                                </span>
-                                <span className="font-mono-tabular">
-                                  {q.acceptedVariants.join(', ')}
-                                </span>
-                              </p>
-                            )}
-                            <p className="text-slate-700">
-                              <span className="font-semibold text-slate-800">Learning Point: </span>
-                              {q.learningPoint}
-                            </p>
-                          </div>
-                          <div className="text-slate-600 leading-relaxed">
-                            <span className="font-semibold text-slate-800">Explanation: </span>
-                            {q.explanation}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-          </section>
-        </div>
+        <AdminQuestionBank
+          questionBank={questionBank}
+          savingBank={savingBank}
+          bankStatusMsg={bankStatusMsg}
+          audioError={audioError}
+          playingAudioId={playingAudioId}
+          loadingAudioId={loadingAudioId}
+          onDismissAudioError={() => setAudioError(null)}
+          onPlayQuestionAudio={handlePlayQuestionAudio}
+          onTestSingleQuestion={(q) => {
+            stopAdminAudio();
+            onTestSingleQuestion(q);
+          }}
+          onTestTierBlock={(tier, form) => {
+            stopAdminAudio();
+            onTestTierBlock(tier, form);
+          }}
+          onDeleteQuestion={handleDeleteQuestion}
+          onResetBank={handleResetBank}
+          onDownloadTemplate={handleDownloadTemplate}
+          onExportJson={() => downloadJsonFile('cefr_question_bank_export.json', questionBank)}
+          onImportJson={(rawText, mode) => handleImportJson(rawText, mode)}
+        />
       )}
 
       {/* ==================== TAB 3: TEST ANYWHERE (LIVE SANDBOX) ==================== */}

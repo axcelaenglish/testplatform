@@ -59,7 +59,11 @@ export function SpeakingTestView({
   onCompleteSpeaking,
 }: SpeakingTestViewProps) {
   const [tasks, setTasks] = useState<SpeakingTaskItem[]>(() => {
-    const plan = buildIntegratedSpeakingPlan(part1Result.part1Band, photoSetChoice);
+    const plan = buildIntegratedSpeakingPlan(
+      part1Result.part1Band,
+      photoSetChoice,
+      part1Result.testMode ?? 'standard'
+    );
     if (startPart) {
       return plan.filter((t) => t.part >= startPart);
     }

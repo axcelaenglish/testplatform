@@ -3,6 +3,7 @@ import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/aut
 import { ArrowLeft, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { AdminDashboard } from './components/AdminDashboard';
 import { CompletionView } from './components/CompletionView';
+import { ComprehensiveTestView } from './components/ComprehensiveTestView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ActiveNavView, Header } from './components/Header';
 import { LearnerLanding } from './components/LearnerLanding';
@@ -44,6 +45,7 @@ import {
   SpeakingEvaluationResult,
   SpeakingPartNumber,
   SpeakingResponseRecord,
+  TestMode,
   TestSubmission,
 } from './types';
 
@@ -55,6 +57,7 @@ interface CandidateProfile {
   organization: string;
   assignedExamForm?: ExamFormId;
   inviteId?: string;
+  testMode: TestMode;
 }
 
 type AdminSandboxState =
@@ -92,10 +95,20 @@ function createSyntheticPart1Result(anchorBand: CEFRBand): Part1Result {
   };
 }
 
+function isInitialAdminUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.toLowerCase();
+  const params = new URLSearchParams(window.location.search);
+  return path.startsWith('/admin') || params.get('admin') === '1';
+}
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [activeView, setActiveView] = useState<ActiveNavView>('learner');
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => isInitialAdminUrl());
+  const [activeView, setActiveView] = useState<ActiveNavView>(() =>
+    isInitialAdminUrl() ? 'admin' : 'learner'
+  );
   const [learnerStage, setLearnerStage] = useState<LearnerStage>('landing');
   const [demoMode, setDemoMode] = useState(false);
 
@@ -112,6 +125,18 @@ export default function App() {
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
   const isCloudAdmin = isVerifiedAdminEmail(user?.email, user?.emailVerified);
+  const isAdminMode = isAdminRoute || isCloudAdmin;
+
+  const navigateToView = (view: ActiveNavView) => {
+    setAdminSandbox(null);
+    setActiveView(view);
+    if (view === 'admin') {
+      setIsAdminRoute(true);
+      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/admin')) {
+        window.history.pushState({}, '', '/admin');
+      }
+    }
+  };
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
@@ -215,6 +240,7 @@ export default function App() {
       },
       diagnosticReport: evaluation.diagnosticReport,
       webhookStatus,
+      testMode: candidate.testMode,
       status: 'completed',
       createdAtIso: new Date().toISOString(),
     };
@@ -314,14 +340,13 @@ export default function App() {
       <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col">
         <Header
           activeView={activeView}
-          onNavigate={(view) => {
-            setAdminSandbox(null);
-            setActiveView(view);
-          }}
+          onNavigate={navigateToView}
           user={user}
           onSignIn={() => void handleSignIn()}
           onSignOut={() => void handleSignOut()}
           examInProgress={examInProgress}
+          showAdminNav={isAdminMode}
+          candidateName={candidate?.learnerName}
         />
 
         {authNotice && (
@@ -578,21 +603,34 @@ export default function App() {
               questionCount={questionBank.length}
               demoMode={demoMode}
               requirePin={Boolean(settings.requirePinForLearners)}
+              isAdminMode={isAdminMode}
               onToggleDemoMode={setDemoMode}
               onSignIn={() => void handleSignIn()}
               onStartExam={handleStartExam}
             />
           )}
 
-          {activeView === 'learner' && learnerStage === 'part1' && candidate && (
-            <ObjectiveTestView
-              learnerName={candidate.learnerName}
-              questionBank={questionBank}
-              assignedExamForm={candidate.assignedExamForm}
-              demoMode={demoMode}
-              onCompletePart1={handleCompletePart1}
-            />
-          )}
+          {activeView === 'learner' &&
+            learnerStage === 'part1' &&
+            candidate &&
+            (candidate.testMode === 'comprehensive' ? (
+              <ComprehensiveTestView
+                learnerName={candidate.learnerName}
+                learnerEmail={candidate.learnerEmail}
+                questionBank={questionBank}
+                demoMode={demoMode}
+                onSaveAndPause={() => setLearnerStage('landing')}
+                onCompletePart1={handleCompletePart1}
+              />
+            ) : (
+              <ObjectiveTestView
+                learnerName={candidate.learnerName}
+                questionBank={questionBank}
+                assignedExamForm={candidate.assignedExamForm}
+                demoMode={demoMode}
+                onCompletePart1={handleCompletePart1}
+              />
+            ))}
 
           {activeView === 'learner' &&
             learnerStage === 'part1_bridge' &&
@@ -600,54 +638,45 @@ export default function App() {
             part1Result && (
               <main className="max-w-2xl mx-auto px-6 py-14">
                 <section className="bg-white border border-slate-200 rounded-xl p-8 lg:p-10 space-y-6">
-                  <div className="flex items-center gap-2 text-xs font-medium text-[#0E7C4B]">
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>Part 1 Complete · Objective Benchmark Recorded</span>
-                  </div>
+                  <p className="text-xs font-semibold text-[#0E7C4B]">
+                    Hoàn thành Phần 1 · Sẵn sàng sang Phần 2
+                  </p>
 
                   <div>
-                    <h1 className="font-display text-2xl font-bold text-[#13294B] mb-2">
-                      Ready for Part 2: Integrated Speaking Test
+                    <h1 className="text-2xl font-bold text-[#13294B] mb-2">
+                      Phần 2: Đánh giá Kỹ năng Nói (Speaking)
                     </h1>
                     <p className="text-sm text-slate-600 leading-relaxed">
-                      Thank you, {candidate.learnerName}. Your Listening, Reading, and Use of
-                      English responses have been recorded. Next is the 4-stage Oxford-format
-                      Speaking assessment:
+                      Cảm ơn {candidate.learnerName}. Kết quả Phần 1 của bạn đã được ghi nhận. Tiếp
+                      theo là bài đánh giá Nói gồm 4 chặng:
                     </p>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs text-slate-700">
                     <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
-                      <p className="font-semibold text-slate-900 mb-0.5">01. Interview</p>
-                      <p className="text-slate-600">Audio warm-up & routine questions</p>
+                      <p className="font-semibold text-slate-900 mb-0.5">01. Phỏng vấn ngắn</p>
+                      <p className="text-slate-600">Câu hỏi làm quen và công việc hằng ngày</p>
                     </div>
                     <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
-                      <p className="font-semibold text-slate-900 mb-0.5">
-                        02. Integrated Voice Message
-                      </p>
-                      <p className="text-slate-600">Listen & leave a structured voicemail reply</p>
+                      <p className="font-semibold text-slate-900 mb-0.5">02. Tin nhắn thoại</p>
+                      <p className="text-slate-600">Nghe tình huống và để lại lời nhắn trả lời</p>
                     </div>
                     <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
-                      <p className="font-semibold text-slate-900 mb-0.5">03. Photo-Based Talk</p>
-                      <p className="text-slate-600">Select 2 of 4 photos, compare & recommend</p>
+                      <p className="font-semibold text-slate-900 mb-0.5">03. Trình bày theo ảnh</p>
+                      <p className="text-slate-600">Chọn 2 trong 4 ảnh, so sánh và đề xuất</p>
                     </div>
                     <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
-                      <p className="font-semibold text-slate-900 mb-0.5">
-                        04. Follow-up & Discussion
-                      </p>
-                      <p className="text-slate-600">
-                        Live adaptive follow-up & counter-argument
-                      </p>
+                      <p className="font-semibold text-slate-900 mb-0.5">04. Trao đổi mở rộng</p>
+                      <p className="text-slate-600">Câu hỏi nối tiếp và phản biện theo trình độ</p>
                     </div>
                   </div>
 
                   <button
                     type="button"
                     onClick={() => setLearnerStage('part2')}
-                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#13294B] rounded-lg hover:bg-[#0C1C36] transition-colors"
+                    className="w-full px-5 py-3 text-sm font-semibold text-white bg-[#13294B] rounded-lg hover:bg-[#0C1C36] transition-colors"
                   >
-                    <span>Begin Part 2: Integrated Speaking</span>
-                    <ArrowRight className="w-4 h-4 shrink-0" />
+                    Bắt đầu Phần 2: Speaking
                   </button>
                 </section>
               </main>
@@ -672,12 +701,13 @@ export default function App() {
             latestSubmission && (
               <CompletionView
                 submission={latestSubmission}
+                isAdminMode={isAdminMode}
                 onStartNewTest={() => {
                   setLearnerStage('landing');
                   setPart1Result(null);
                   setLatestSubmission(null);
                 }}
-                onGoToAdmin={() => setActiveView('admin')}
+                onGoToAdmin={() => navigateToView('admin')}
               />
             )}
         </div>
@@ -685,10 +715,21 @@ export default function App() {
         <footer className="border-t border-slate-200 bg-white no-print">
           <div className="max-w-[1280px] mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
             <span>
-              <strong className="text-[#13294B]">Axcela English Placement Test (CEPT)</strong> ·
-              Confidence for Life
+              <strong className="text-[#13294B]">Axcela English Placement Test</strong> · Confidence
+              for Life
             </span>
-            <span>CEFR Pre-A1 to C1 · Integrated AI Speaking &amp; LMS API Ready</span>
+            <div className="flex items-center gap-4">
+              <span>CEFR Pre-A1 – C1</span>
+              {!examInProgress && !isAdminMode && (
+                <button
+                  type="button"
+                  onClick={() => navigateToView('admin')}
+                  className="text-slate-400 hover:text-[#13294B] transition-colors"
+                >
+                  Admin
+                </button>
+              )}
+            </div>
           </div>
         </footer>
       </div>
