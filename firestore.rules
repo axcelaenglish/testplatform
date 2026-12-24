@@ -1,0 +1,281 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== PRIMITIVE HELPERS ====================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'axcela.english@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidBand(val) {
+      return val is string && val.size() >= 2 && val.size() <= 6 &&
+        val in ['Pre-A1', 'A1', 'A1+', 'A2', 'A2+', 'B1', 'B1+', 'B2', 'B2+', 'C1'];
+    }
+
+    function isValidCoreTier(val) {
+      return val is string && val.size() >= 2 && val.size() <= 6 &&
+        val in ['Pre-A1', 'A1', 'A2', 'B1', 'B2', 'C1'];
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidStringList(data, key, maxLen) {
+      return !(key in data) || (
+        data[key] is list &&
+        data[key].size() <= maxLen &&
+        (data[key].size() == 0 || (data[key][0] is string && data[key][0].size() <= 500))
+      );
+    }
+
+    function isValidImageOptionList(data, key, maxLen) {
+      return !(key in data) || (
+        data[key] is list &&
+        data[key].size() <= maxLen &&
+        (data[key].size() == 0 || data[key][0] is map)
+      );
+    }
+
+    // ==================== VALIDATION BLUEPRINTS ====================
+    function isValidSubmission(data, submissionId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'learnerName', 'learnerEmail',
+          'overallBand', 'listeningBand', 'readingBand', 'useOfEnglishBand', 'speakingBand',
+          'part1Summary', 'speakingSummary', 'diagnosticReport',
+          'webhookStatus', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'learnerName', 'learnerEmail', 'organization',
+          'overallBand', 'listeningBand', 'readingBand', 'useOfEnglishBand', 'speakingBand',
+          'part1Summary', 'speakingSummary', 'diagnosticReport',
+          'webhookStatus', 'status', 'createdAt'
+        ]) &&
+        data.id == submissionId &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        data.learnerName is string && data.learnerName.size() >= 1 && data.learnerName.size() <= 120 &&
+        data.learnerEmail is string && data.learnerEmail.size() >= 3 && data.learnerEmail.size() <= 160 &&
+        isValidOptionalString(data, 'organization', 120) &&
+        isValidBand(data.overallBand) &&
+        isValidBand(data.listeningBand) &&
+        isValidBand(data.readingBand) &&
+        isValidBand(data.useOfEnglishBand) &&
+        isValidBand(data.speakingBand) &&
+        data.part1Summary is map &&
+        data.speakingSummary is map &&
+        data.diagnosticReport is map &&
+        data.webhookStatus is string && data.webhookStatus.size() <= 20 &&
+        data.webhookStatus in ['not_configured', 'synced', 'failed'] &&
+        data.status is string && data.status.size() <= 16 && data.status == 'completed' &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidQuestionItem(data, questionId) {
+      return data.keys().hasAll([
+          'id', 'tier', 'skill', 'type', 'prompt',
+          'correctAnswer', 'learningPoint', 'explanation', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tier', 'skill', 'type', 'prompt',
+          'contextText', 'audioScript', 'options', 'imageOptions',
+          'correctAnswer', 'acceptedVariants', 'learningPoint', 'explanation', 'updatedAt'
+        ]) &&
+        data.id == questionId &&
+        isValidId(data.id) &&
+        isValidCoreTier(data.tier) &&
+        data.skill is string && data.skill.size() <= 20 &&
+        data.skill in ['listening', 'reading', 'use_of_english'] &&
+        data.type is string && data.type.size() <= 20 &&
+        data.type in ['mcq', 'image_choice', 'fill_blank', 'context_cloze'] &&
+        data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 2000 &&
+        isValidOptionalString(data, 'contextText', 3000) &&
+        isValidOptionalString(data, 'audioScript', 3000) &&
+        isValidStringList(data, 'options', 6) &&
+        isValidImageOptionList(data, 'imageOptions', 4) &&
+        data.correctAnswer is string && data.correctAnswer.size() >= 1 && data.correctAnswer.size() <= 300 &&
+        isValidStringList(data, 'acceptedVariants', 10) &&
+        data.learningPoint is string && data.learningPoint.size() >= 1 && data.learningPoint.size() <= 250 &&
+        data.explanation is string && data.explanation.size() >= 1 && data.explanation.size() <= 1000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['webhookUrl', 'autoDispatchWebhook', 'updatedAt']) &&
+        data.keys().hasOnly(['webhookUrl', 'autoDispatchWebhook', 'updatedAt']) &&
+        data.webhookUrl is string && data.webhookUrl.size() <= 500 &&
+        data.autoDispatchWebhook is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSpeakingAudioClip(data, clipId) {
+      return data.keys().hasAll([
+          'taskId', 'ownerId', 'partLabel', 'mimeType', 'base64', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'taskId', 'ownerId', 'partLabel', 'mimeType', 'base64', 'createdAt'
+        ]) &&
+        data.taskId == clipId &&
+        isValidId(data.taskId) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.partLabel is string && data.partLabel.size() >= 1 && data.partLabel.size() <= 120 &&
+        data.mimeType is string && data.mimeType.size() >= 5 && data.mimeType.size() <= 60 &&
+        data.base64 is string && data.base64.size() >= 20 && data.base64.size() <= 700000 &&
+        data.createdAt is timestamp;
+    }
+
+    // ==================== COLLECTION RULES ====================
+
+    // 1. Completed CEFR Placement Submissions (Contains Candidate PII)
+    match /submissions/{submissionId} {
+      allow get: if isSignedIn() && isValidId(submissionId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser() &&
+        isValidId(submissionId) &&
+        isValidSubmission(incoming(), submissionId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      // Action-Based Update: Terminal completed status is locked for learners;
+      // only verified Admins may update webhookStatus while preserving immutable fields.
+      allow update: if isVerifiedUser() &&
+        isValidId(submissionId) &&
+        isValidSubmission(incoming(), submissionId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['webhookStatus']);
+
+      allow delete: if isVerifiedUser() && isValidId(submissionId) && isAdmin();
+
+      // 1b. Recorded Speaking Audio Clips (Voice biometric PII — strictly owner or admin)
+      match /speakingAudio/{clipId} {
+        allow get: if isSignedIn() &&
+          isValidId(submissionId) &&
+          isValidId(clipId) &&
+          (
+            isAdmin() ||
+            (
+              existing().ownerId == request.auth.uid &&
+              get(/databases/$(database)/documents/submissions/$(submissionId)).data.ownerId == request.auth.uid
+            )
+          );
+
+        allow list: if isSignedIn() &&
+          isValidId(submissionId) &&
+          (
+            isAdmin() ||
+            (
+              resource.data.ownerId == request.auth.uid &&
+              get(/databases/$(database)/documents/submissions/$(submissionId)).data.ownerId == request.auth.uid
+            )
+          );
+
+        allow create: if isVerifiedUser() &&
+          isValidId(submissionId) &&
+          isValidId(clipId) &&
+          isValidSpeakingAudioClip(incoming(), clipId) &&
+          incoming().createdAt == request.time &&
+          get(/databases/$(database)/documents/submissions/$(submissionId)).data.ownerId == request.auth.uid;
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser() &&
+          isValidId(submissionId) &&
+          isValidId(clipId) &&
+          isAdmin();
+      }
+    }
+
+    // 2. Adaptive CEFR Question Bank (Admin-managed, authenticated learner read)
+    match /questionBank/{questionId} {
+      allow get: if isSignedIn() && isValidId(questionId);
+
+      allow list: if isSignedIn() &&
+        resource.data.tier in ['Pre-A1', 'A1', 'A2', 'B1', 'B2', 'C1'];
+
+      allow create: if isVerifiedUser() &&
+        isValidId(questionId) &&
+        isValidQuestionItem(incoming(), questionId) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerifiedUser() &&
+        isValidId(questionId) &&
+        isValidQuestionItem(incoming(), questionId) &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'tier', 'skill', 'type', 'prompt', 'contextText', 'audioScript',
+          'options', 'imageOptions', 'correctAnswer', 'acceptedVariants',
+          'learningPoint', 'explanation', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(questionId) && isAdmin();
+    }
+
+    // 3. Platform Settings & Webhook URL (Admin-only)
+    match /settings/{settingId} {
+      allow get: if isVerifiedUser() && isValidId(settingId) && isAdmin();
+      allow list: if false;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(settingId) &&
+        isValidSettings(incoming()) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerifiedUser() &&
+        isValidId(settingId) &&
+        isValidSettings(incoming()) &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'webhookUrl', 'autoDispatchWebhook', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // 4. Admin Allowlist (Read-only from client; blocks self-promotion)
+    match /admins/{adminUid} {
+      allow get: if isVerifiedUser() && isValidId(adminUid) &&
+        (request.auth.uid == adminUid || isAdmin());
+      allow list: if isVerifiedUser() && isAdmin() && resource.data.role == 'admin';
+      allow create, update, delete: if false;
+    }
+  }
+}

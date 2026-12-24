@@ -1,0 +1,6 @@
+{
+  "name": "CEFR Adaptive Placement & Proficiency Platform",
+  "description": "Multi-stage adaptive CEFR English placement test (Pre-A1 to C1) covering Listening, Reading, Use of English, and 4-part AI-evaluated Integrated Speaking with automated Vietnamese academic diagnostics.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

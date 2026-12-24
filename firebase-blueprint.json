@@ -1,0 +1,124 @@
+{
+  "entities": {
+    "Submission": {
+      "title": "Submission",
+      "description": "A completed CEFR adaptive placement test submission with Part 1 objective results, Part 2 integrated speaking transcripts, AI diagnostic report in Vietnamese, and webhook sync status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "learnerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "learnerEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "organization": { "type": "string", "maxLength": 120 },
+        "overallBand": { "type": "string", "enum": ["Pre-A1", "A1", "A1+", "A2", "A2+", "B1", "B1+", "B2", "B2+", "C1"] },
+        "listeningBand": { "type": "string", "enum": ["Pre-A1", "A1", "A1+", "A2", "A2+", "B1", "B1+", "B2", "B2+", "C1"] },
+        "readingBand": { "type": "string", "enum": ["Pre-A1", "A1", "A1+", "A2", "A2+", "B1", "B1+", "B2", "B2+", "C1"] },
+        "useOfEnglishBand": { "type": "string", "enum": ["Pre-A1", "A1", "A1+", "A2", "A2+", "B1", "B1+", "B2", "B2+", "C1"] },
+        "speakingBand": { "type": "string", "enum": ["Pre-A1", "A1", "A1+", "A2", "A2+", "B1", "B1+", "B2", "B2+", "C1"] },
+        "part1Summary": { "type": "object" },
+        "speakingSummary": { "type": "object" },
+        "diagnosticReport": { "type": "object" },
+        "webhookStatus": { "type": "string", "enum": ["not_configured", "synced", "failed"] },
+        "status": { "type": "string", "enum": ["completed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "learnerName",
+        "learnerEmail",
+        "overallBand",
+        "listeningBand",
+        "readingBand",
+        "useOfEnglishBand",
+        "speakingBand",
+        "part1Summary",
+        "speakingSummary",
+        "diagnosticReport",
+        "webhookStatus",
+        "status",
+        "createdAt"
+      ]
+    },
+    "QuestionItem": {
+      "title": "QuestionItem",
+      "description": "A single adaptive objective question stored in the admin-managed question bank.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tier": { "type": "string", "enum": ["Pre-A1", "A1", "A2", "B1", "B2", "C1"] },
+        "skill": { "type": "string", "enum": ["listening", "reading", "use_of_english"] },
+        "type": { "type": "string", "enum": ["mcq", "image_choice", "fill_blank", "context_cloze"] },
+        "prompt": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "contextText": { "type": "string", "maxLength": 3000 },
+        "audioScript": { "type": "string", "maxLength": 3000 },
+        "options": { "type": "array" },
+        "imageOptions": { "type": "array" },
+        "correctAnswer": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "acceptedVariants": { "type": "array" },
+        "learningPoint": { "type": "string", "minLength": 1, "maxLength": 250 },
+        "explanation": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tier", "skill", "type", "prompt", "correctAnswer", "learningPoint", "explanation", "updatedAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Admin-managed webhook and platform configuration.",
+      "type": "object",
+      "properties": {
+        "webhookUrl": { "type": "string", "maxLength": 500 },
+        "autoDispatchWebhook": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["webhookUrl", "autoDispatchWebhook", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized academic administrator document keyed by Firebase UID.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "createdAt"]
+    },
+    "SpeakingAudioClip": {
+      "title": "SpeakingAudioClip",
+      "description": "A compact recorded Speaking audio clip attached to a completed CEFR placement submission for Admin replay and pronunciation audit.",
+      "type": "object",
+      "properties": {
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "mimeType": { "type": "string", "minLength": 5, "maxLength": 60 },
+        "base64": { "type": "string", "minLength": 20, "maxLength": 700000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["taskId", "ownerId", "partLabel", "mimeType", "base64", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/Submission" },
+      "description": "Completed learner placement tests. Learners can create and read their own submissions; admins can list, read, update webhook status, and delete."
+    },
+    "/submissions/{submissionId}/speakingAudio/{clipId}": {
+      "schema": { "$ref": "#/entities/SpeakingAudioClip" },
+      "description": "Immutable recorded candidate voice clips for each Speaking task, loaded on-demand when an Admin reviews a submission report."
+    },
+    "/questionBank/{questionId}": {
+      "schema": { "$ref": "#/entities/QuestionItem" },
+      "description": "Admin-managed adaptive objective question bank synced across all devices."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Admin-only platform configuration including webhook URL."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin allowlist documents for RBAC verification."
+    }
+  }
+}

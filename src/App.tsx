@@ -1,0 +1,635 @@
+import { useCallback, useEffect, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { ArrowLeft, ArrowRight, CheckCircle2 } from 'lucide-react';
+import { AdminDashboard } from './components/AdminDashboard';
+import { CompletionView } from './components/CompletionView';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { ActiveNavView, Header } from './components/Header';
+import { LearnerLanding } from './components/LearnerLanding';
+import { ObjectiveTestView } from './components/ObjectiveTestView';
+import { RubricReference } from './components/RubricReference';
+import { SpeakingAudioClipPlayer } from './components/SpeakingAudioClipPlayer';
+import { SpeakingTestView } from './components/SpeakingTestView';
+import { computeOverallCEFRBand } from './engine/adaptiveEngine';
+import { auth, googleProvider } from './lib/firebase';
+import { dispatchWebhook } from './services/apiService';
+import {
+  deleteSubmissionFromCloud,
+  fetchAllSubmissions,
+  fetchPlatformSettings,
+  fetchQuestionBank,
+  isVerifiedAdminEmail,
+  loadLocalQuestionBank,
+  loadLocalSettings,
+  loadLocalSubmissions,
+  savePlatformSettingsToCloud,
+  saveQuestionBankToCloud,
+  saveSubmissionToCloud,
+  updateSubmissionWebhookInCloud,
+} from './services/storageService';
+import {
+  CEFRBand,
+  CoreTier,
+  ExamFormId,
+  Part1Result,
+  PlatformSettings,
+  QuestionItem,
+  SpeakingAudioSample,
+  SpeakingEvaluationResult,
+  SpeakingPartNumber,
+  SpeakingResponseRecord,
+  TestSubmission,
+} from './types';
+
+type LearnerStage = 'landing' | 'part1' | 'part1_bridge' | 'part2' | 'completed';
+
+interface CandidateProfile {
+  learnerName: string;
+  learnerEmail: string;
+  organization: string;
+}
+
+type AdminSandboxState =
+  | { kind: 'objective_single'; question: QuestionItem }
+  | { kind: 'objective_tier'; tier: CoreTier; examForm?: ExamFormId }
+  | {
+      kind: 'speaking';
+      anchorBand: CEFRBand;
+      startPart: SpeakingPartNumber;
+      photoSetChoice: 'A' | 'B';
+    }
+  | {
+      kind: 'speaking_result';
+      anchorBand: CEFRBand;
+      responses: SpeakingResponseRecord[];
+      evaluation: SpeakingEvaluationResult;
+      audioSamples: SpeakingAudioSample[];
+    }
+  | null;
+
+function createSyntheticPart1Result(anchorBand: CEFRBand): Part1Result {
+  return {
+    part1Band: anchorBand,
+    listeningBand: anchorBand,
+    readingBand: anchorBand,
+    useOfEnglishBand: anchorBand,
+    highestPassedTier: null,
+    ceilingTierAttempted: null,
+    ceilingAccuracy: null,
+    tierHistory: [],
+    missedLearningPoints: [],
+    totalQuestionsAnswered: 0,
+    totalCorrect: 0,
+    stopReason: `Admin Live Sandbox anchored at ${anchorBand}.`,
+  };
+}
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [activeView, setActiveView] = useState<ActiveNavView>('learner');
+  const [learnerStage, setLearnerStage] = useState<LearnerStage>('landing');
+  const [demoMode, setDemoMode] = useState(false);
+
+  const [candidate, setCandidate] = useState<CandidateProfile | null>(null);
+  const [part1Result, setPart1Result] = useState<Part1Result | null>(null);
+  const [latestSubmission, setLatestSubmission] = useState<TestSubmission | null>(null);
+  const [adminSandbox, setAdminSandbox] = useState<AdminSandboxState>(null);
+
+  const [questionBank, setQuestionBank] = useState<QuestionItem[]>(() => loadLocalQuestionBank());
+  const [submissions, setSubmissions] = useState<TestSubmission[]>(() => loadLocalSubmissions());
+  const [settings, setSettings] = useState<PlatformSettings>(() => loadLocalSettings());
+  const [loadingData, setLoadingData] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
+  const isCloudAdmin = isVerifiedAdminEmail(user?.email, user?.emailVerified);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
+
+  const refreshCloudData = useCallback(async () => {
+    if (!authReady) return;
+    setLoadingData(true);
+    try {
+      const [bankData, subData, settingsData] = await Promise.all([
+        fetchQuestionBank(),
+        fetchAllSubmissions(isCloudAdmin),
+        fetchPlatformSettings(isCloudAdmin),
+      ]);
+      setQuestionBank(bankData);
+      setSubmissions(subData);
+      setSettings(settingsData);
+    } catch (err) {
+      console.error('Data sync warning:', err);
+    } finally {
+      setLoadingData(false);
+    }
+  }, [authReady, isCloudAdmin]);
+
+  useEffect(() => {
+    if (authReady) {
+      void refreshCloudData();
+    }
+  }, [authReady, user?.uid, refreshCloudData]);
+
+  const handleSignIn = async () => {
+    setAuthNotice(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Sign-in cancelled.';
+      setAuthNotice(`Google Sign-In note: ${msg}`);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+  };
+
+  const handleStartExam = (profile: CandidateProfile) => {
+    setCandidate(profile);
+    setPart1Result(null);
+    setLatestSubmission(null);
+    setLearnerStage('part1');
+  };
+
+  const handleCompletePart1 = (result: Part1Result) => {
+    setPart1Result(result);
+    setLearnerStage('part1_bridge');
+  };
+
+  const handleCompleteSpeaking = async (
+    responses: SpeakingResponseRecord[],
+    evaluation: SpeakingEvaluationResult,
+    audioSamples: SpeakingAudioSample[] = []
+  ) => {
+    if (!candidate || !part1Result) return;
+
+    const overallBand = computeOverallCEFRBand({
+      listening: part1Result.listeningBand,
+      reading: part1Result.readingBand,
+      useOfEnglish: part1Result.useOfEnglishBand,
+      speaking: evaluation.speakingBand,
+    });
+
+    const submissionId = `cefr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+    let webhookStatus: TestSubmission['webhookStatus'] = 'not_configured';
+    let webhookMessage: string | undefined;
+
+    const submission: TestSubmission = {
+      id: submissionId,
+      ownerId: user?.uid || 'guest_local',
+      learnerName: candidate.learnerName,
+      learnerEmail: candidate.learnerEmail,
+      organization: candidate.organization,
+      overallBand,
+      listeningBand: part1Result.listeningBand,
+      readingBand: part1Result.readingBand,
+      useOfEnglishBand: part1Result.useOfEnglishBand,
+      speakingBand: evaluation.speakingBand,
+      part1Summary: part1Result,
+      speakingSummary: {
+        anchorBand: part1Result.part1Band,
+        responses,
+        rubric: evaluation.rubric,
+        rubricNotesVi: evaluation.rubricNotesVi,
+        evaluatedBy: evaluation.evaluatedBy,
+        usedAudioGrading: evaluation.usedAudioGrading,
+      },
+      diagnosticReport: evaluation.diagnosticReport,
+      webhookStatus,
+      status: 'completed',
+      createdAtIso: new Date().toISOString(),
+    };
+
+    // Auto-dispatch to configured webhook (Google Sheets / Supabase / Make) if enabled
+    if (settings.webhookUrl && settings.autoDispatchWebhook) {
+      const hookResult = await dispatchWebhook(settings.webhookUrl, {
+        event: 'cefr_placement_test.completed',
+        submission,
+      });
+      webhookStatus = hookResult.ok ? 'synced' : 'failed';
+      webhookMessage = hookResult.ok ? `HTTP ${hookResult.status ?? 200}` : hookResult.error;
+      submission.webhookStatus = webhookStatus;
+      submission.webhookMessage = webhookMessage;
+    }
+
+    await saveSubmissionToCloud(submission, audioSamples);
+    setSubmissions((prev) => [submission, ...prev.filter((s) => s.id !== submission.id)]);
+    setLatestSubmission(submission);
+    setLearnerStage('completed');
+  };
+
+  const handleDeleteSubmission = async (id: string) => {
+    await deleteSubmissionFromCloud(id);
+    setSubmissions((prev) => prev.filter((s) => s.id !== id));
+  };
+
+  const handleUpdateSubmissionWebhook = async (
+    id: string,
+    status: TestSubmission['webhookStatus'],
+    msg?: string
+  ) => {
+    await updateSubmissionWebhookInCloud(id, status, msg);
+    setSubmissions((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, webhookStatus: status, webhookMessage: msg } : s))
+    );
+  };
+
+  const handleSaveQuestionBank = async (nextBank: QuestionItem[]) => {
+    await saveQuestionBankToCloud(nextBank, isCloudAdmin);
+    setQuestionBank(nextBank);
+  };
+
+  const handleSaveSettings = async (nextSettings: PlatformSettings) => {
+    await savePlatformSettingsToCloud(nextSettings, isCloudAdmin);
+    setSettings(nextSettings);
+  };
+
+  const examInProgress =
+    activeView === 'learner' &&
+    (learnerStage === 'part1' || learnerStage === 'part1_bridge' || learnerStage === 'part2');
+
+  return (
+    <ErrorBoundary>
+      <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col">
+        <Header
+          activeView={activeView}
+          onNavigate={(view) => {
+            setAdminSandbox(null);
+            setActiveView(view);
+          }}
+          user={user}
+          onSignIn={() => void handleSignIn()}
+          onSignOut={() => void handleSignOut()}
+          examInProgress={examInProgress}
+        />
+
+        {authNotice && (
+          <div className="max-w-[1280px] mx-auto w-full px-6 pt-4 no-print">
+            <div className="px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 flex items-center justify-between">
+              <span>{authNotice}</span>
+              <button
+                type="button"
+                onClick={() => setAuthNotice(null)}
+                className="font-semibold underline ml-4"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="flex-1">
+          {activeView === 'rubric' && <RubricReference />}
+
+          {activeView === 'admin' && !adminSandbox && (
+            <AdminDashboard
+              user={user}
+              isCloudAdmin={isCloudAdmin}
+              submissions={submissions}
+              questionBank={questionBank}
+              settings={settings}
+              loadingData={loadingData}
+              demoMode={demoMode}
+              onSignIn={() => void handleSignIn()}
+              onRefreshData={refreshCloudData}
+              onDeleteSubmission={handleDeleteSubmission}
+              onUpdateSubmissionWebhook={handleUpdateSubmissionWebhook}
+              onSaveQuestionBank={handleSaveQuestionBank}
+              onSaveSettings={handleSaveSettings}
+              onTestSingleQuestion={(question) =>
+                setAdminSandbox({ kind: 'objective_single', question })
+              }
+              onTestTierBlock={(tier, examForm) =>
+                setAdminSandbox({ kind: 'objective_tier', tier, examForm })
+              }
+              onTestSpeaking={(cfg) => setAdminSandbox({ kind: 'speaking', ...cfg })}
+            />
+          )}
+
+          {activeView === 'admin' && adminSandbox?.kind === 'objective_single' && (
+            <ObjectiveTestView
+              key={`preview-single-${adminSandbox.question.id}`}
+              learnerName="Admin Sandbox Tester"
+              questionBank={questionBank}
+              demoMode={demoMode}
+              previewConfig={{ mode: 'single', question: adminSandbox.question }}
+              onExitPreview={() => setAdminSandbox(null)}
+              onCompletePart1={() => setAdminSandbox(null)}
+            />
+          )}
+
+          {activeView === 'admin' && adminSandbox?.kind === 'objective_tier' && (
+            <ObjectiveTestView
+              key={`preview-tier-${adminSandbox.tier}-${adminSandbox.examForm ?? 'auto'}-${Date.now()}`}
+              learnerName="Admin Sandbox Tester"
+              questionBank={questionBank}
+              demoMode={demoMode}
+              previewConfig={{
+                mode: 'tier',
+                tier: adminSandbox.tier,
+                examForm: adminSandbox.examForm,
+              }}
+              onExitPreview={() => setAdminSandbox(null)}
+              onCompletePart1={() => setAdminSandbox(null)}
+            />
+          )}
+
+          {activeView === 'admin' && adminSandbox?.kind === 'speaking' && (
+            <SpeakingTestView
+              key={`preview-speaking-${adminSandbox.anchorBand}-${adminSandbox.startPart}-${adminSandbox.photoSetChoice}`}
+              learnerName="Admin Sandbox Tester"
+              part1Result={createSyntheticPart1Result(adminSandbox.anchorBand)}
+              demoMode={demoMode}
+              previewMode
+              startPart={adminSandbox.startPart}
+              photoSetChoice={adminSandbox.photoSetChoice}
+              onExitPreview={() => setAdminSandbox(null)}
+              onCompleteSpeaking={(responses, evaluation, audioSamples) =>
+                setAdminSandbox({
+                  kind: 'speaking_result',
+                  anchorBand: adminSandbox.anchorBand,
+                  responses,
+                  evaluation,
+                  audioSamples,
+                })
+              }
+            />
+          )}
+
+          {activeView === 'admin' && adminSandbox?.kind === 'speaking_result' && (
+            <main className="max-w-3xl mx-auto px-6 py-10 space-y-6">
+              <button
+                type="button"
+                onClick={() => setAdminSandbox(null)}
+                className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-900"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Return to Admin Dashboard</span>
+              </button>
+
+              <section className="bg-white border border-slate-200 rounded-xl p-8 space-y-6">
+                <div className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-slate-200">
+                  <div>
+                    <p className="text-xs text-slate-500 mb-1">
+                      Admin Speaking Sandbox Result (Not Saved to Learner Records)
+                    </p>
+                    <h1 className="font-display text-2xl font-bold text-slate-900">
+                      Evaluated Speaking Band: {adminSandbox.evaluation.speakingBand}
+                    </h1>
+                    <p className="text-xs text-slate-600 mt-1">
+                      Anchor Band: {adminSandbox.anchorBand} · Grading Mode:{' '}
+                      {adminSandbox.evaluation.usedAudioGrading
+                        ? 'Multimodal Voice Audio + Transcript'
+                        : adminSandbox.evaluation.evaluatedBy === 'gemini'
+                        ? 'Gemini Transcript Analysis'
+                        : 'Demo Mode'}
+                    </p>
+                  </div>
+                  <div className="px-5 py-3 bg-slate-50 border border-slate-200 rounded-lg text-center">
+                    <p className="text-xs text-slate-500">Speaking</p>
+                    <p className="font-mono-tabular text-3xl font-bold text-[#1E3A8A]">
+                      {adminSandbox.evaluation.speakingBand}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {[
+                    {
+                      label: 'Fluency & Coherence',
+                      score: adminSandbox.evaluation.rubric.fluencyCoherence,
+                      note: adminSandbox.evaluation.rubricNotesVi.fluencyCoherence,
+                    },
+                    {
+                      label: 'Lexical Resource',
+                      score: adminSandbox.evaluation.rubric.lexicalResource,
+                      note: adminSandbox.evaluation.rubricNotesVi.lexicalResource,
+                    },
+                    {
+                      label: 'Grammatical Range & Accuracy',
+                      score: adminSandbox.evaluation.rubric.grammaticalRangeAccuracy,
+                      note: adminSandbox.evaluation.rubricNotesVi.grammaticalRangeAccuracy,
+                    },
+                    {
+                      label: 'Task Achievement & Pronunciation',
+                      score: adminSandbox.evaluation.rubric.taskAchievementPronunciation,
+                      note: adminSandbox.evaluation.rubricNotesVi.taskAchievementPronunciation,
+                    },
+                  ].map((c) => (
+                    <div key={c.label} className="p-4 border border-slate-200 rounded-lg">
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className="text-xs font-semibold text-slate-900">{c.label}</span>
+                        <span className="font-mono-tabular text-xs font-bold text-[#1E3A8A]">
+                          {c.score}/10
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 leading-relaxed">{c.note}</p>
+                    </div>
+                  ))}
+                </div>
+
+                {adminSandbox.evaluation.diagnosticReport.recommendedPlacementVi && (
+                  <div className="p-4 bg-[#1E3A8A]/5 border border-[#1E3A8A]/20 rounded-lg space-y-1.5">
+                    <p className="text-xs font-semibold text-[#1E3A8A]">
+                      Đề xuất xếp trình độ từ AI
+                      {adminSandbox.evaluation.diagnosticReport.recommendedCourseTrack
+                        ? ` · ${adminSandbox.evaluation.diagnosticReport.recommendedCourseTrack}`
+                        : ''}
+                    </p>
+                    <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-line">
+                      {adminSandbox.evaluation.diagnosticReport.recommendedPlacementVi}
+                    </p>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Academic Speaking Analysis
+                  </h2>
+                  <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+                    {adminSandbox.evaluation.diagnosticReport.speakingAnalysisVi}
+                  </p>
+                </div>
+
+                <div className="space-y-4 pt-4 border-t border-slate-200">
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Audio Replay, Verbatim Text & Per-Part AI Feedback
+                  </h2>
+                  {adminSandbox.responses.map((r, i) => {
+                    const clip = adminSandbox.audioSamples.find((a) => a.taskId === r.taskId);
+                    const itemEv = r.aiEvaluation;
+                    const displayText =
+                      r.aiTranscript && r.aiTranscript !== '(No speech detected)'
+                        ? r.aiTranscript
+                        : r.transcript;
+                    return (
+                      <div
+                        key={`${r.taskId}-${i}`}
+                        className="p-4 bg-white border border-slate-200 rounded-lg space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs font-semibold text-slate-900">
+                            {r.partLabel} ({r.durationSeconds}s)
+                          </p>
+                          {itemEv && (
+                            <span className="font-mono-tabular text-xs font-bold text-[#1E3A8A]">
+                              AI Band: {itemEv.estimatedBand} · {itemEv.score}/10
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-600">Prompt: {r.prompt}</p>
+                        <SpeakingAudioClipPlayer clip={clip} filePrefix="sandbox_speaking" />
+                        <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
+                          <p className="text-[11px] font-semibold text-slate-500 mb-1">
+                            Bản gỡ băng câu nói (Transcript)
+                          </p>
+                          <p className="text-sm text-slate-900 leading-relaxed">
+                            {displayText || '(No spoken response recorded)'}
+                          </p>
+                        </div>
+                        {itemEv && (
+                          <div className="p-3 bg-slate-50/70 border border-slate-200 rounded-md space-y-1.5 text-xs">
+                            <p className="text-slate-700">
+                              <strong className="text-slate-900">Phát âm & Độ trôi chảy:</strong>{' '}
+                              {itemEv.pronunciationFluencyNoteVi}
+                            </p>
+                            <p className="text-slate-700">
+                              <strong className="text-slate-900">Nhận xét chi tiết từ AI:</strong>{' '}
+                              {itemEv.feedbackVi}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            </main>
+          )}
+
+          {activeView === 'learner' && learnerStage === 'landing' && (
+            <LearnerLanding
+              user={user}
+              questionCount={questionBank.length}
+              demoMode={demoMode}
+              onToggleDemoMode={setDemoMode}
+              onSignIn={() => void handleSignIn()}
+              onStartExam={handleStartExam}
+            />
+          )}
+
+          {activeView === 'learner' && learnerStage === 'part1' && candidate && (
+            <ObjectiveTestView
+              learnerName={candidate.learnerName}
+              questionBank={questionBank}
+              demoMode={demoMode}
+              onCompletePart1={handleCompletePart1}
+            />
+          )}
+
+          {activeView === 'learner' &&
+            learnerStage === 'part1_bridge' &&
+            candidate &&
+            part1Result && (
+              <main className="max-w-2xl mx-auto px-6 py-14">
+                <section className="bg-white border border-slate-200 rounded-xl p-8 lg:p-10 space-y-6">
+                  <div className="flex items-center gap-2 text-xs font-medium text-emerald-700">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>Part 1 Complete · Objective Benchmark Recorded</span>
+                  </div>
+
+                  <div>
+                    <h1 className="font-display text-2xl font-bold text-slate-900 mb-2">
+                      Ready for Part 2: Integrated Speaking Test
+                    </h1>
+                    <p className="text-sm text-slate-600 leading-relaxed">
+                      Thank you, {candidate.learnerName}. Your Listening, Reading, and Use of
+                      English responses have been recorded. Next is the 4-stage Oxford-format
+                      Speaking assessment:
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs text-slate-700">
+                    <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
+                      <p className="font-semibold text-slate-900 mb-0.5">01. Interview</p>
+                      <p className="text-slate-600">Audio warm-up & routine questions</p>
+                    </div>
+                    <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
+                      <p className="font-semibold text-slate-900 mb-0.5">
+                        02. Integrated Voice Message
+                      </p>
+                      <p className="text-slate-600">Listen & leave a structured voicemail reply</p>
+                    </div>
+                    <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
+                      <p className="font-semibold text-slate-900 mb-0.5">03. Photo-Based Talk</p>
+                      <p className="text-slate-600">Select 2 of 4 photos, compare & recommend</p>
+                    </div>
+                    <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
+                      <p className="font-semibold text-slate-900 mb-0.5">
+                        04. Follow-up & Discussion
+                      </p>
+                      <p className="text-slate-600">
+                        Live adaptive follow-up & counter-argument
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setLearnerStage('part2')}
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#1E3A8A] rounded-lg hover:bg-[#172E6E] transition-colors"
+                  >
+                    <span>Begin Part 2: Integrated Speaking</span>
+                    <ArrowRight className="w-4 h-4 shrink-0" />
+                  </button>
+                </section>
+              </main>
+            )}
+
+          {activeView === 'learner' &&
+            learnerStage === 'part2' &&
+            candidate &&
+            part1Result && (
+              <SpeakingTestView
+                learnerName={candidate.learnerName}
+                part1Result={part1Result}
+                demoMode={demoMode}
+                onCompleteSpeaking={(responses, evaluation, audioSamples) =>
+                  void handleCompleteSpeaking(responses, evaluation, audioSamples)
+                }
+              />
+            )}
+
+          {activeView === 'learner' &&
+            learnerStage === 'completed' &&
+            latestSubmission && (
+              <CompletionView
+                submission={latestSubmission}
+                onStartNewTest={() => {
+                  setLearnerStage('landing');
+                  setPart1Result(null);
+                  setLatestSubmission(null);
+                }}
+                onGoToAdmin={() => setActiveView('admin')}
+              />
+            )}
+        </div>
+
+        <footer className="border-t border-slate-200 bg-white no-print">
+          <div className="max-w-[1280px] mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
+            <span>CEFR Adaptive Placement & Proficiency Platform · Pre-A1 to C1</span>
+            <span>Cambridge & Oxford Integrated Assessment Architecture</span>
+          </div>
+        </footer>
+      </div>
+    </ErrorBoundary>
+  );
+}
