@@ -100,7 +100,7 @@ export function RubricReference() {
         </h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           <div className="border-t border-slate-200 pt-4">
-            <p className="font-mono-tabular text-sm font-semibold text-[#1E3A8A] mb-1">
+            <p className="font-mono-tabular text-sm font-semibold text-[#13294B] mb-1">
               Anchor at A2 (6 items/tier)
             </p>
             <p className="text-sm text-slate-600 leading-relaxed">
@@ -149,7 +149,7 @@ export function RubricReference() {
             <tbody className="divide-y divide-slate-200 text-sm">
               {cefrRows.map((row) => (
                 <tr key={row.band} className="hover:bg-slate-50/70">
-                  <td className="py-4 px-6 font-mono-tabular font-semibold text-[#1E3A8A] whitespace-nowrap align-top">
+                  <td className="py-4 px-6 font-mono-tabular font-semibold text-[#13294B] whitespace-nowrap align-top">
                     {row.band}
                   </td>
                   <td className="py-4 px-6 text-slate-700 leading-relaxed align-top">
@@ -192,7 +192,7 @@ export function RubricReference() {
                   <td className="py-4 px-6 font-semibold text-slate-900 whitespace-nowrap align-top">
                     {item.part}
                   </td>
-                  <td className="py-4 px-6 font-mono-tabular text-xs font-semibold text-[#1E3A8A] whitespace-nowrap align-top">
+                  <td className="py-4 px-6 font-mono-tabular text-xs font-semibold text-[#13294B] whitespace-nowrap align-top">
                     {item.level}
                   </td>
                   <td className="py-4 px-6 text-slate-700 align-top">{item.format}</td>

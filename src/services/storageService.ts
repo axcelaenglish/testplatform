@@ -21,7 +21,13 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../lib/firebase';
-import { PlatformSettings, QuestionItem, SpeakingAudioSample, TestSubmission } from '../types';
+import {
+  CandidateInvite,
+  PlatformSettings,
+  QuestionItem,
+  SpeakingAudioSample,
+  TestSubmission,
+} from '../types';
 import {
   deleteLocalSpeakingAudioClips,
   loadLocalSpeakingAudioClips,
@@ -31,6 +37,7 @@ import {
 const LS_SUBMISSIONS_KEY = 'cefr_platform_submissions_v1';
 const LS_QUESTION_BANK_KEY = 'cefr_platform_question_bank_v3';
 const LS_SETTINGS_KEY = 'cefr_platform_settings_v1';
+const LS_INVITES_KEY = 'axcela_candidate_invites_v1';
 
 export function isVerifiedAdminEmail(email?: string | null, emailVerified?: boolean | null): boolean {
   return Boolean(
@@ -41,6 +48,21 @@ export function isVerifiedAdminEmail(email?: string | null, emailVerified?: bool
 }
 
 // ==================== LOCAL STORAGE HELPERS ====================
+
+export function loadLocalInvites(): CandidateInvite[] {
+  try {
+    const raw = localStorage.getItem(LS_INVITES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalInvites(invites: CandidateInvite[]): void {
+  localStorage.setItem(LS_INVITES_KEY, JSON.stringify(invites.slice(0, 500)));
+}
 
 export function loadLocalSubmissions(): TestSubmission[] {
   try {
@@ -98,15 +120,32 @@ export function saveLocalQuestionBank(questions: QuestionItem[]): void {
 export function loadLocalSettings(): PlatformSettings {
   try {
     const raw = localStorage.getItem(LS_SETTINGS_KEY);
-    if (!raw) return { webhookUrl: '', autoDispatchWebhook: true };
+    if (!raw) {
+      return {
+        webhookUrl: '',
+        autoDispatchWebhook: true,
+        publicTestUrl: '',
+        defaultCcEmails: '',
+        requirePinForLearners: false,
+      };
+    }
     const parsed = JSON.parse(raw);
     return {
       webhookUrl: typeof parsed.webhookUrl === 'string' ? parsed.webhookUrl : '',
       autoDispatchWebhook: Boolean(parsed.autoDispatchWebhook),
+      publicTestUrl: typeof parsed.publicTestUrl === 'string' ? parsed.publicTestUrl : '',
+      defaultCcEmails: typeof parsed.defaultCcEmails === 'string' ? parsed.defaultCcEmails : '',
+      requirePinForLearners: Boolean(parsed.requirePinForLearners),
       updatedAtIso: parsed.updatedAtIso,
     };
   } catch {
-    return { webhookUrl: '', autoDispatchWebhook: true };
+    return {
+      webhookUrl: '',
+      autoDispatchWebhook: true,
+      publicTestUrl: '',
+      defaultCcEmails: '',
+      requirePinForLearners: false,
+    };
   }
 }
 
@@ -429,8 +468,12 @@ export async function fetchPlatformSettings(isCloudAdmin: boolean): Promise<Plat
     if (!snap.exists()) return local;
     const data = snap.data();
     const resolved: PlatformSettings = {
-      webhookUrl: typeof data.webhookUrl === 'string' ? data.webhookUrl : '',
-      autoDispatchWebhook: Boolean(data.autoDispatchWebhook),
+      ...local,
+      webhookUrl: typeof data.webhookUrl === 'string' ? data.webhookUrl : local.webhookUrl,
+      autoDispatchWebhook:
+        typeof data.autoDispatchWebhook === 'boolean'
+          ? data.autoDispatchWebhook
+          : local.autoDispatchWebhook,
       updatedAtIso:
         data.updatedAt && typeof data.updatedAt.toDate === 'function'
           ? data.updatedAt.toDate().toISOString()
@@ -439,7 +482,8 @@ export async function fetchPlatformSettings(isCloudAdmin: boolean): Promise<Plat
     saveLocalSettings(resolved);
     return resolved;
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
+    console.warn(`[Settings] Falling back to local settings for ${path}:`, error);
+    return local;
   }
 }
 
@@ -460,6 +504,199 @@ export async function savePlatformSettingsToCloud(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    console.warn(`[Settings] Saved locally; cloud sync warning for ${path}:`, error);
   }
 }
+
+// ==================== CANDIDATE INVITES (EMAIL + PIN) ====================
+
+export async function fetchCandidateInvites(isCloudAdmin: boolean): Promise<CandidateInvite[]> {
+  const local = loadLocalInvites();
+  let merged = [...local];
+
+  // 1. Pull from server API (includes invites created by LMS or other admin sessions)
+  try {
+    const res = await fetch('/api/v1/candidates?limit=250');
+    if (res.ok) {
+      const data = (await res.json()) as { candidates?: CandidateInvite[] };
+      if (Array.isArray(data.candidates)) {
+        const byId = new Map<string, CandidateInvite>();
+        for (const item of merged) byId.set(item.id, item);
+        for (const item of data.candidates) byId.set(item.id, item);
+        merged = Array.from(byId.values());
+      }
+    }
+  } catch {
+    // Ignore when running purely static without backend
+  }
+
+  // 2. Pull from Firestore if signed-in Cloud Admin
+  if (isCloudAdmin && auth.currentUser?.emailVerified) {
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'candidateInvites'), orderBy('createdAtIso', 'desc'), limit(250))
+      );
+      if (!snap.empty) {
+        const byId = new Map<string, CandidateInvite>();
+        for (const item of merged) byId.set(item.id, item);
+        for (const d of snap.docs) {
+          const data = d.data() as CandidateInvite;
+          byId.set(data.id || d.id, { ...data, id: data.id || d.id });
+        }
+        merged = Array.from(byId.values());
+      }
+    } catch {
+      // Firestore rules may not yet include candidateInvites — local + API still work
+    }
+  }
+
+  merged.sort(
+    (a, b) => new Date(b.createdAtIso).getTime() - new Date(a.createdAtIso).getTime()
+  );
+  saveLocalInvites(merged);
+  return merged;
+}
+
+export async function upsertCandidateInvite(
+  invite: CandidateInvite,
+  isCloudAdmin: boolean
+): Promise<CandidateInvite[]> {
+  const current = loadLocalInvites();
+  const next = [invite, ...current.filter((i) => i.id !== invite.id)].sort(
+    (a, b) => new Date(b.createdAtIso).getTime() - new Date(a.createdAtIso).getTime()
+  );
+  saveLocalInvites(next);
+
+  // Sync to backend server store (for cross-device PIN login & LMS API)
+  try {
+    await fetch('/api/v1/candidates/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ candidates: [invite] }),
+    });
+  } catch {
+    // Offline/static fallback
+  }
+
+  // Sync to Firestore if Cloud Admin
+  if (isCloudAdmin && auth.currentUser?.emailVerified) {
+    try {
+      await setDoc(doc(db, 'candidateInvites', invite.id), {
+        ...invite,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-blocking if Firestore rules haven't been re-published yet
+    }
+  }
+
+  return next;
+}
+
+export async function upsertCandidateInvitesBatch(
+  invites: CandidateInvite[],
+  isCloudAdmin: boolean
+): Promise<CandidateInvite[]> {
+  const current = loadLocalInvites();
+  const map = new Map<string, CandidateInvite>();
+  for (const item of current) map.set(item.id, item);
+  for (const item of invites) map.set(item.id, item);
+  const next = Array.from(map.values()).sort(
+    (a, b) => new Date(b.createdAtIso).getTime() - new Date(a.createdAtIso).getTime()
+  );
+  saveLocalInvites(next);
+
+  try {
+    await fetch('/api/v1/candidates/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ candidates: invites }),
+    });
+  } catch {
+    // Non-blocking
+  }
+
+  if (isCloudAdmin && auth.currentUser?.emailVerified) {
+    try {
+      const batch = writeBatch(db);
+      for (const item of invites.slice(0, 200)) {
+        batch.set(doc(db, 'candidateInvites', item.id), {
+          ...item,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    } catch {
+      // Non-blocking
+    }
+  }
+
+  return next;
+}
+
+export async function deleteCandidateInvite(
+  id: string,
+  isCloudAdmin: boolean
+): Promise<CandidateInvite[]> {
+  const next = loadLocalInvites().filter((i) => i.id !== id);
+  saveLocalInvites(next);
+
+  try {
+    await fetch(`/api/v1/candidates/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  } catch {
+    // Non-blocking
+  }
+
+  if (isCloudAdmin && auth.currentUser?.emailVerified) {
+    try {
+      await deleteDoc(doc(db, 'candidateInvites', id));
+    } catch {
+      // Non-blocking
+    }
+  }
+
+  return next;
+}
+
+export async function verifyCandidatePin(
+  email: string,
+  pin: string
+): Promise<{ valid: boolean; invite?: CandidateInvite; error?: string }> {
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanPin = pin.trim();
+  if (!cleanEmail || !cleanPin) {
+    return { valid: false, error: 'Vui lòng nhập đầy đủ Email và mã PIN 6 chữ số.' };
+  }
+
+  // 1. Verify against backend API first (works across devices & LMS-created accounts)
+  try {
+    const res = await fetch('/api/v1/candidates/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: cleanEmail, pin: cleanPin }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { valid?: boolean; candidate?: CandidateInvite };
+      if (data.valid && data.candidate) {
+        return { valid: true, invite: data.candidate };
+      }
+    }
+  } catch {
+    // Fall through to local check
+  }
+
+  // 2. Fallback: check local invites (works offline or on same browser)
+  const localInvites = loadLocalInvites();
+  const match = localInvites.find(
+    (inv) => inv.email.trim().toLowerCase() === cleanEmail && inv.pin.trim() === cleanPin
+  );
+  if (match) {
+    return { valid: true, invite: match };
+  }
+
+  return {
+    valid: false,
+    error: 'Email hoặc mã PIN không đúng. Vui lòng kiểm tra lại thông tin từ Axcela.',
+  };
+}
+

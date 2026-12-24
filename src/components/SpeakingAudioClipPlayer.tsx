@@ -55,7 +55,7 @@ export function SpeakingAudioClipPlayer({
 
   return (
     <div className="flex flex-wrap items-center gap-3 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg no-print">
-      <div className="flex items-center gap-1.5 text-xs font-semibold text-[#1E3A8A] shrink-0">
+      <div className="flex items-center gap-1.5 text-xs font-semibold text-[#13294B] shrink-0">
         <Volume2 className="w-3.5 h-3.5" />
         <span>Audio học viên</span>
       </div>

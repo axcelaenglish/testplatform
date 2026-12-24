@@ -5,6 +5,10 @@
     --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+    --axcela-navy: #13294B;
+    --axcela-navy-dark: #0C1C36;
+    --axcela-green: #0E7C4B;
+    --axcela-green-dark: #0A663D;
   }
 
   body {

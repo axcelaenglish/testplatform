@@ -47,6 +47,7 @@ export interface ObjectivePreviewConfig {
 interface ObjectiveTestViewProps {
   learnerName: string;
   questionBank: QuestionItem[];
+  assignedExamForm?: ExamFormId;
   demoMode?: boolean;
   previewConfig?: ObjectivePreviewConfig;
   onExitPreview?: () => void;
@@ -74,13 +75,16 @@ function getSecondsForQuestion(q: QuestionItem): number {
 export function ObjectiveTestView({
   learnerName,
   questionBank,
+  assignedExamForm,
   demoMode = false,
   previewConfig,
   onExitPreview,
   onCompletePart1,
 }: ObjectiveTestViewProps) {
   const isPreview = Boolean(previewConfig);
-  const [examForm] = useState<ExamFormId>(() => previewConfig?.examForm ?? pickRandomExamForm());
+  const [examForm] = useState<ExamFormId>(
+    () => previewConfig?.examForm ?? assignedExamForm ?? pickRandomExamForm()
+  );
   const [usedIds] = useState<Set<string>>(() => new Set());
 
   const initialTier: CoreTier = previewConfig?.tier ?? previewConfig?.question?.tier ?? 'A2';
@@ -449,7 +453,7 @@ export function ObjectiveTestView({
               <button
                 type="button"
                 onClick={onExitPreview}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#1E3A8A] rounded-lg hover:bg-[#172E6E]"
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#13294B] rounded-lg hover:bg-[#0C1C36]"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Back to Admin</span>
@@ -498,7 +502,7 @@ export function ObjectiveTestView({
           <select
             value={draftAnswer}
             onChange={(e) => setDraftAnswer(e.target.value)}
-            className="w-full max-w-sm px-3.5 py-2.5 text-sm font-medium text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A]"
+            className="w-full max-w-sm px-3.5 py-2.5 text-sm font-medium text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#13294B]/20 focus:border-[#13294B]"
           >
             <option value="">Select the best answer...</option>
             {options.map((opt) => (
@@ -518,7 +522,7 @@ export function ObjectiveTestView({
           aria-label="Select missing word or phrase"
           value={draftAnswer}
           onChange={(e) => setDraftAnswer(e.target.value)}
-          className="mx-1.5 px-3 py-1 text-sm font-semibold text-[#1E3A8A] bg-white border border-[#1E3A8A]/40 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/25"
+          className="mx-1.5 px-3 py-1 text-sm font-semibold text-[#13294B] bg-white border border-[#13294B]/40 rounded-md focus:outline-none focus:ring-2 focus:ring-[#13294B]/25"
         >
           <option value="">[ choose ]</option>
           {options.map((opt) => (
@@ -570,11 +574,11 @@ export function ObjectiveTestView({
       <div className="flex flex-wrap items-center justify-between gap-4 pb-4 mb-6 border-b border-slate-200">
         <div className="flex items-center gap-2.5 text-sm text-slate-600">
           {currentQuestion.skill === 'listening' ? (
-            <Headphones className="w-4 h-4 text-[#1E3A8A] shrink-0" />
+            <Headphones className="w-4 h-4 text-[#13294B] shrink-0" />
           ) : currentQuestion.skill === 'reading' ? (
-            <BookOpen className="w-4 h-4 text-[#1E3A8A] shrink-0" />
+            <BookOpen className="w-4 h-4 text-[#13294B] shrink-0" />
           ) : (
-            <FileText className="w-4 h-4 text-[#1E3A8A] shrink-0" />
+            <FileText className="w-4 h-4 text-[#13294B] shrink-0" />
           )}
           <span className="font-semibold text-slate-900">
             Part 1 · {SKILL_LABELS[currentQuestion.skill]}
@@ -638,7 +642,7 @@ export function ObjectiveTestView({
                   disabled={
                     audio.isLoading || (!audio.isPlaying && audio.playsUsed >= audio.maxPlays)
                   }
-                  className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#1E3A8A] rounded-lg hover:bg-[#172E6E] transition-colors disabled:bg-slate-300 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#13294B] rounded-lg hover:bg-[#0C1C36] transition-colors disabled:bg-slate-300 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                 >
                   {audio.isLoading ? (
                     <>
@@ -670,7 +674,7 @@ export function ObjectiveTestView({
                     <span
                       key={i}
                       className={`w-1 rounded-full transition-colors ${
-                        audio.isPlaying ? 'bg-[#1E3A8A] animate-audio-bar' : 'bg-slate-300'
+                        audio.isPlaying ? 'bg-[#13294B] animate-audio-bar' : 'bg-slate-300'
                       }`}
                       style={{
                         height: `${Math.round(h * 24)}px`,
@@ -720,13 +724,13 @@ export function ObjectiveTestView({
                   onClick={() => setDraftAnswer(opt)}
                   className={`w-full text-left px-4 py-3.5 rounded-lg border transition-colors flex items-start gap-3.5 ${
                     selected
-                      ? 'border-[#1E3A8A] bg-[#1E3A8A]/5 text-slate-900'
+                      ? 'border-[#13294B] bg-[#13294B]/5 text-slate-900'
                       : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/70'
                   }`}
                 >
                   <span
                     className={`mt-0.5 w-6 h-6 rounded-md font-mono-tabular text-xs font-semibold flex items-center justify-center shrink-0 ${
-                      selected ? 'bg-[#1E3A8A] text-white' : 'bg-slate-100 text-slate-600'
+                      selected ? 'bg-[#13294B] text-white' : 'bg-slate-100 text-slate-600'
                     }`}
                   >
                     {letter}
@@ -751,7 +755,7 @@ export function ObjectiveTestView({
                   onClick={() => setDraftAnswer(imgOpt.id)}
                   className={`group text-left rounded-xl overflow-hidden border-2 transition-all ${
                     selected
-                      ? 'border-[#1E3A8A] ring-2 ring-[#1E3A8A]/20'
+                      ? 'border-[#13294B] ring-2 ring-[#13294B]/20'
                       : 'border-slate-200 hover:border-slate-300'
                   }`}
                 >
@@ -774,7 +778,7 @@ export function ObjectiveTestView({
                       </div>
                     )}
                     {selected && (
-                      <div className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-[#1E3A8A] text-white flex items-center justify-center shadow-sm">
+                      <div className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-[#13294B] text-white flex items-center justify-center shadow-sm">
                         <Check className="w-4 h-4" />
                       </div>
                     )}
@@ -822,7 +826,7 @@ export function ObjectiveTestView({
                 }
               }}
               placeholder="Type your exact answer..."
-              className="w-full max-w-md px-4 py-3 text-base text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A]"
+              className="w-full max-w-md px-4 py-3 text-base text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#13294B]/20 focus:border-[#13294B]"
             />
           </div>
         )}
@@ -872,7 +876,7 @@ export function ObjectiveTestView({
             type="button"
             disabled={!draftAnswer.trim()}
             onClick={() => submitCurrentAnswer(draftAnswer)}
-            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#1E3A8A] rounded-lg hover:bg-[#172E6E] transition-colors disabled:bg-slate-300 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#13294B] rounded-lg hover:bg-[#0C1C36] transition-colors disabled:bg-slate-300 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
           >
             <span>{previewConfig?.mode === 'single' ? 'Check Answer' : 'Continue'}</span>
             <ArrowRight className="w-4 h-4 shrink-0" />

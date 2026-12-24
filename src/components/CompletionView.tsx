@@ -44,7 +44,7 @@ export function CompletionView({
 
           <div className="px-6 py-5 bg-slate-50 border border-slate-200 rounded-xl text-center min-w-[190px]">
             <p className="text-xs font-medium text-slate-500 mb-1">Overall CEFR Placement</p>
-            <p className="font-mono-tabular text-4xl font-bold text-[#1E3A8A]">
+            <p className="font-mono-tabular text-4xl font-bold text-[#13294B]">
               {submission.overallBand}
             </p>
           </div>
@@ -71,7 +71,7 @@ export function CompletionView({
           <button
             type="button"
             onClick={() => setShowDetailedReport((prev) => !prev)}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#1E3A8A] rounded-lg hover:bg-[#172E6E] transition-colors"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#13294B] rounded-lg hover:bg-[#0C1C36] transition-colors"
           >
             <FileText className="w-3.5 h-3.5 shrink-0" />
             <span>

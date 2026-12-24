@@ -423,7 +423,7 @@ export function SpeakingTestView({
               key={st.num}
               className={`px-3.5 py-2.5 rounded-lg border text-xs font-medium whitespace-nowrap truncate ${
                 active
-                  ? 'bg-[#1E3A8A] text-white border-[#1E3A8A]'
+                  ? 'bg-[#13294B] text-white border-[#13294B]'
                   : done
                   ? 'bg-slate-100 text-slate-800 border-slate-200'
                   : 'bg-white text-slate-400 border-slate-200'
@@ -436,7 +436,7 @@ export function SpeakingTestView({
       </div>
 
       {aiBusyMessage && (
-        <div className="mb-6 p-5 bg-white border border-[#1E3A8A]/25 rounded-xl flex items-center gap-3.5 text-sm text-[#1E3A8A]">
+        <div className="mb-6 p-5 bg-white border border-[#13294B]/25 rounded-xl flex items-center gap-3.5 text-sm text-[#13294B]">
           <Loader2 className="w-5 h-5 animate-spin shrink-0" />
           <span className="font-medium">{aiBusyMessage}</span>
         </div>
@@ -477,7 +477,7 @@ export function SpeakingTestView({
                       phase === 'recording' ||
                       (!audio.isPlaying && audio.playsUsed >= audio.maxPlays)
                     }
-                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#1E3A8A] rounded-lg hover:bg-[#172E6E] transition-colors disabled:bg-slate-300 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#13294B] rounded-lg hover:bg-[#0C1C36] transition-colors disabled:bg-slate-300 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                   >
                     {audio.isLoading ? (
                       <>
@@ -508,7 +508,7 @@ export function SpeakingTestView({
                       <span
                         key={i}
                         className={`w-1 rounded-full ${
-                          audio.isPlaying ? 'bg-[#1E3A8A] animate-audio-bar' : 'bg-slate-300'
+                          audio.isPlaying ? 'bg-[#13294B] animate-audio-bar' : 'bg-slate-300'
                         }`}
                         style={{
                           height: `${Math.round(h * 18)}px`,
@@ -547,7 +547,7 @@ export function SpeakingTestView({
               <ul className="space-y-1.5 text-sm text-slate-700">
                 {currentTask.instructions.map((bullet, idx) => (
                   <li key={idx} className="flex items-start gap-2.5">
-                    <span className="font-mono-tabular text-xs font-semibold text-[#1E3A8A] mt-0.5">
+                    <span className="font-mono-tabular text-xs font-semibold text-[#13294B] mt-0.5">
                       0{idx + 1}.
                     </span>
                     <span>{bullet}</span>
@@ -565,7 +565,7 @@ export function SpeakingTestView({
                   Select {currentTask.requirePhotoSelectionCount ?? 2} photographs to describe and
                   compare:
                 </p>
-                <span className="font-mono-tabular text-xs font-semibold text-[#1E3A8A]">
+                <span className="font-mono-tabular text-xs font-semibold text-[#13294B]">
                   Selected {selectedPhotoIds.length}/{currentTask.requirePhotoSelectionCount ?? 2}
                 </span>
               </div>
@@ -582,7 +582,7 @@ export function SpeakingTestView({
                       onClick={() => togglePhotoSelection(photo.id)}
                       className={`text-left rounded-xl overflow-hidden border-2 transition-all disabled:opacity-85 ${
                         selected
-                          ? 'border-[#1E3A8A] ring-2 ring-[#1E3A8A]/20'
+                          ? 'border-[#13294B] ring-2 ring-[#13294B]/20'
                           : 'border-slate-200 hover:border-slate-300'
                       }`}
                     >
@@ -605,7 +605,7 @@ export function SpeakingTestView({
                           </div>
                         )}
                         {selected && (
-                          <div className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-[#1E3A8A] text-white flex items-center justify-center shadow-sm">
+                          <div className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-[#13294B] text-white flex items-center justify-center shadow-sm">
                             <Check className="w-4 h-4" />
                           </div>
                         )}
@@ -659,7 +659,7 @@ export function SpeakingTestView({
           <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg">
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-[#1E3A8A]" />
+                <Clock className="w-3.5 h-3.5 text-[#13294B]" />
                 {phase === 'prep'
                   ? 'Preparation Time'
                   : phase === 'recording'
@@ -692,7 +692,7 @@ export function SpeakingTestView({
                     ? 'bg-red-600'
                     : phase === 'prep'
                     ? 'bg-amber-500'
-                    : 'bg-[#1E3A8A]'
+                    : 'bg-[#13294B]'
                 }`}
                 style={{
                   width:
@@ -724,7 +724,7 @@ export function SpeakingTestView({
                     type="button"
                     disabled={Boolean(aiBusyMessage)}
                     onClick={beginPrepOrRecord}
-                    className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#1E3A8A] rounded-lg hover:bg-[#172E6E] transition-colors whitespace-nowrap"
+                    className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#13294B] rounded-lg hover:bg-[#0C1C36] transition-colors whitespace-nowrap"
                   >
                     <Clock className="w-4 h-4 shrink-0" />
                     <span>Start {currentTask.prepSeconds}s Prep</span>
@@ -748,7 +748,7 @@ export function SpeakingTestView({
                   className={`flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap ${
                     currentTask.prepSeconds > 0
                       ? 'text-slate-800 bg-white border border-slate-300 hover:bg-slate-50'
-                      : 'text-white bg-[#1E3A8A] hover:bg-[#172E6E]'
+                      : 'text-white bg-[#13294B] hover:bg-[#0C1C36]'
                   }`}
                 >
                   <Mic className="w-4 h-4 shrink-0" />
@@ -761,7 +761,7 @@ export function SpeakingTestView({
               <button
                 type="button"
                 onClick={() => void beginRecordingNow()}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#1E3A8A] rounded-lg hover:bg-[#172E6E] transition-colors"
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#13294B] rounded-lg hover:bg-[#0C1C36] transition-colors"
               >
                 <Mic className="w-4 h-4 shrink-0" />
                 <span>Skip Prep & Start Speaking</span>
@@ -827,7 +827,7 @@ export function SpeakingTestView({
                 }
               }}
               placeholder="Speak clearly into your microphone. Live transcription appears here automatically."
-              className="w-full px-3.5 py-3 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A]"
+              className="w-full px-3.5 py-3 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#13294B]/20 focus:border-[#13294B]"
             />
           </div>
 
@@ -836,7 +836,7 @@ export function SpeakingTestView({
               type="button"
               disabled={Boolean(aiBusyMessage) || phase === 'recording'}
               onClick={() => void handleConfirmAndAdvance()}
-              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#1E3A8A] rounded-lg hover:bg-[#172E6E] transition-colors disabled:bg-slate-300 disabled:cursor-not-allowed"
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#13294B] rounded-lg hover:bg-[#0C1C36] transition-colors disabled:bg-slate-300 disabled:cursor-not-allowed"
             >
               {aiBusyMessage ? (
                 <>

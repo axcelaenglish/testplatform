@@ -1,6 +1,7 @@
 import 'dotenv/config';
-import express from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
@@ -9,30 +10,139 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const MODEL_ID = 'gemini-helium';
-const TTS_MODEL_ID = 'gemini-3.8-flash-lite-tts';
+const MODEL_ID = process.env.GEMINI_MODEL || 'gemini-helium';
+const TTS_MODEL_ID = process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-lite-tts';
 const ALLOWED_VOICES = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
 
-// Dedicated module-scope clients (audioAi uses v1beta as required by Gemini 3.8 TTS)
+// Dedicated module-scope clients (audioAi uses v1beta as required by Gemini TTS)
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  httpOptions: { headers: { 'User-Agent': 'axcela-testplatform' } },
 });
 
 const audioAi = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
   apiVersion: 'v1beta',
-  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  httpOptions: { headers: { 'User-Agent': 'axcela-testplatform' } },
 });
 
 // Simple bounded in-memory LRU cache for synthesized WAV clips so replays are instant
 const ttsCache = new Map<string, Buffer>();
 const TTS_CACHE_LIMIT = 80;
 
+// Lightweight JSON mirror store for Candidate Invites (Email + PIN) & Submissions
+// Works locally (./data/axcela-store.json) and on serverless (/tmp/axcela-store.json)
+interface StoredCandidateInvite {
+  id: string;
+  email: string;
+  fullName: string;
+  organization: string;
+  pin: string;
+  examForm: string;
+  status: 'pending' | 'sent' | 'completed';
+  createdAtIso: string;
+  sentAtIso?: string;
+  completedAtIso?: string;
+  submissionId?: string;
+  ccEmails?: string[];
+  note?: string;
+}
+
+interface StoredSubmission {
+  id: string;
+  learnerName: string;
+  learnerEmail: string;
+  organization: string;
+  overallBand: string;
+  listeningBand: string;
+  readingBand: string;
+  useOfEnglishBand: string;
+  speakingBand: string;
+  createdAtIso: string;
+  [key: string]: unknown;
+}
+
+interface StoreData {
+  candidates: StoredCandidateInvite[];
+  submissions: StoredSubmission[];
+}
+
+const STORE_FILE_PATH = process.env.VERCEL
+  ? '/tmp/axcela-store.json'
+  : path.resolve(__dirname, 'data', 'axcela-store.json');
+
+function loadStore(): StoreData {
+  try {
+    if (fs.existsSync(STORE_FILE_PATH)) {
+      const raw = fs.readFileSync(STORE_FILE_PATH, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<StoreData>;
+      return {
+        candidates: Array.isArray(parsed.candidates) ? parsed.candidates : [],
+        submissions: Array.isArray(parsed.submissions) ? parsed.submissions : [],
+      };
+    }
+  } catch {
+    // Fallback to empty store
+  }
+  return { candidates: [], submissions: [] };
+}
+
+function saveStore(data: StoreData): void {
+  try {
+    const dir = path.dirname(STORE_FILE_PATH);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.writeFileSync(STORE_FILE_PATH, JSON.stringify(data, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('[Store] Persist warning:', err instanceof Error ? err.message : err);
+  }
+}
+
+function generateServerPin(length = 6): string {
+  let out = '';
+  for (let i = 0; i < length; i++) {
+    out += String(crypto.randomInt(0, 10));
+  }
+  return out;
+}
+
+function requireLmsApiKey(req: Request, res: Response, next: NextFunction): void {
+  const configuredKey = process.env.LMS_API_KEY?.trim();
+  if (!configuredKey) {
+    // When LMS_API_KEY is not configured yet (local dev), allow same-origin calls cleanly
+    next();
+    return;
+  }
+  const headerKey =
+    (req.headers['x-api-key'] as string | undefined) ||
+    (req.headers.authorization?.startsWith('Bearer ')
+      ? req.headers.authorization.slice(7).trim()
+      : undefined);
+
+  if (headerKey && headerKey === configuredKey) {
+    next();
+    return;
+  }
+
+  // Allow same-origin browser admin requests
+  const origin = req.headers.origin;
+  const host = req.headers.host;
+  if (origin && host && origin.includes(host)) {
+    next();
+    return;
+  }
+
+  res.status(401).json({
+    ok: false,
+    error: 'Unauthorized. Provide a valid x-api-key or Authorization: Bearer <LMS_API_KEY> header.',
+  });
+}
+
 function requireGeminiKey(): void {
   if (!process.env.GEMINI_API_KEY) {
     throw new Error(
-      'GEMINI_API_KEY is not configured. Please check your key in the Settings > Secrets panel.'
+      'GEMINI_API_KEY is not configured. Please add GEMINI_API_KEY in your environment variables.'
     );
   }
 }
@@ -60,12 +170,94 @@ function isSafeWebhookUrl(rawUrl: string): { valid: boolean; reason?: string } {
   }
 }
 
-async function createServer() {
+async function sendEmailViaResend(params: {
+  to: string;
+  cc?: string[];
+  subject: string;
+  text: string;
+  html?: string;
+}): Promise<{ sent: boolean; configured: boolean; id?: string; error?: string }> {
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  if (!apiKey) {
+    return { sent: false, configured: false, error: 'RESEND_API_KEY is not configured.' };
+  }
+  const from =
+    process.env.RESEND_FROM_EMAIL?.trim() || 'Axcela Placement Test <onboarding@resend.dev>';
+
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from,
+      to: [params.to],
+      ...(params.cc && params.cc.length > 0 ? { cc: params.cc } : {}),
+      subject: params.subject,
+      text: params.text,
+      ...(params.html ? { html: params.html } : {}),
+    }),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as { id?: string; message?: string };
+  if (!response.ok) {
+    return {
+      sent: false,
+      configured: true,
+      error: data.message || `Resend HTTP ${response.status}`,
+    };
+  }
+  return { sent: true, configured: true, id: data.id };
+}
+
+export function createApiApp() {
   const app = express();
   app.use(express.json({ limit: '10mb' }));
 
+  // CORS support for axcelaenglish/lms integration
+  app.use('/api', (req, res, next) => {
+    const allowedEnv = process.env.LMS_ALLOWED_ORIGINS?.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const reqOrigin = req.headers.origin;
+    if (!allowedEnv || allowedEnv.length === 0) {
+      res.setHeader('Access-Control-Allow-Origin', reqOrigin || '*');
+    } else if (reqOrigin && allowedEnv.includes(reqOrigin)) {
+      res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-api-key');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, geminiConfigured: Boolean(process.env.GEMINI_API_KEY) });
+    res.json({
+      ok: true,
+      platform: 'Axcela English Placement Test (CEPT)',
+      geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+      lmsApiKeyConfigured: Boolean(process.env.LMS_API_KEY),
+      emailProviderConfigured: Boolean(process.env.RESEND_API_KEY),
+    });
+  });
+
+  app.get('/api/v1/health', (_req, res) => {
+    res.json({
+      ok: true,
+      version: '1.0.0',
+      platform: 'Axcela English Placement Test (CEPT)',
+      endpoints: [
+        'POST /api/v1/candidates',
+        'GET /api/v1/candidates',
+        'POST /api/v1/candidates/verify',
+        'GET /api/v1/submissions',
+        'GET /api/v1/submissions/:id',
+      ],
+    });
   });
 
   /**
@@ -604,6 +796,326 @@ Evaluate ALL parts thoroughly, transcribe & score every Speaking item in itemEva
     }
   });
 
+  // ==================== AXCELA LMS INTEGRATION API (v1) ====================
+
+  /**
+   * POST /api/v1/candidates
+   * Allows axcelaenglish/lms to create a candidate test account with a random 6-digit PIN.
+   */
+  app.post('/api/v1/candidates', requireLmsApiKey, (req, res) => {
+    const { email, fullName, organization, examForm, pin, ccEmails, note } = req.body as {
+      email?: string;
+      fullName?: string;
+      organization?: string;
+      examForm?: string;
+      pin?: string;
+      ccEmails?: string[];
+      note?: string;
+    };
+
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      res.status(400).json({ ok: false, error: 'Valid candidate email is required.' });
+      return;
+    }
+
+    const allowedForms = new Set(['AUTO', 'Form A', 'Form B', 'Form C', 'Form D', 'Form E']);
+    const resolvedForm = examForm && allowedForms.has(examForm) ? examForm : 'AUTO';
+    const resolvedName =
+      (fullName || '').trim() ||
+      cleanEmail
+        .split('@')[0]
+        .replace(/[._-]+/g, ' ')
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+
+    const candidate: StoredCandidateInvite = {
+      id: `inv_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      email: cleanEmail,
+      fullName: resolvedName,
+      organization: (organization || '').trim(),
+      pin: (pin || '').replace(/\D/g, '').slice(0, 8) || generateServerPin(6),
+      examForm: resolvedForm,
+      status: 'pending',
+      createdAtIso: new Date().toISOString(),
+      ...(Array.isArray(ccEmails) && ccEmails.length > 0 ? { ccEmails } : {}),
+      ...(note ? { note: String(note).slice(0, 400) } : {}),
+    };
+
+    const store = loadStore();
+    store.candidates = [candidate, ...store.candidates.filter((c) => c.id !== candidate.id)].slice(
+      0,
+      1000
+    );
+    saveStore(store);
+
+    const baseUrl = (
+      process.env.APP_URL || `https://${req.headers.host || 'axcela-test.vercel.app'}`
+    ).replace(/\/+$/, '');
+    const testLink = `${baseUrl}/?email=${encodeURIComponent(candidate.email)}`;
+    const shortMessage = `Chào ${candidate.fullName}, Axcela gửi link làm bài Axcela English Placement Test (25–35 phút): ${testLink} | Email: ${candidate.email} | Mã PIN: ${candidate.pin}. Lưu ý: dùng máy tính (Chrome/Edge), bật loa & micro, không chuyển tab.`;
+
+    res.status(201).json({
+      ok: true,
+      candidate,
+      testLink,
+      shortMessage,
+    });
+  });
+
+  /**
+   * GET /api/v1/candidates
+   * List candidate invites (filterable by email, organization, status, limit).
+   */
+  app.get('/api/v1/candidates', requireLmsApiKey, (req, res) => {
+    const emailQ = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
+    const orgQ =
+      typeof req.query.organization === 'string' ? req.query.organization.trim().toLowerCase() : '';
+    const statusQ = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+    const maxItems = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
+
+    const store = loadStore();
+    let list = store.candidates;
+    if (emailQ) list = list.filter((c) => c.email.toLowerCase().includes(emailQ));
+    if (orgQ) list = list.filter((c) => (c.organization || '').toLowerCase().includes(orgQ));
+    if (statusQ) list = list.filter((c) => c.status === statusQ);
+
+    res.json({
+      ok: true,
+      total: list.length,
+      candidates: list.slice(0, maxItems),
+    });
+  });
+
+  /**
+   * POST /api/v1/candidates/sync
+   * Syncs candidate invites created in the Admin Dashboard to the server store.
+   */
+  app.post('/api/v1/candidates/sync', (req, res) => {
+    const { candidates } = req.body as { candidates?: StoredCandidateInvite[] };
+    if (!Array.isArray(candidates)) {
+      res.status(400).json({ ok: false, error: 'candidates array is required.' });
+      return;
+    }
+    const store = loadStore();
+    const map = new Map<string, StoredCandidateInvite>();
+    for (const item of store.candidates) map.set(item.id, item);
+    for (const item of candidates) {
+      if (item && item.id && item.email && item.pin) {
+        map.set(item.id, {
+          ...item,
+          email: item.email.trim().toLowerCase(),
+        });
+      }
+    }
+    store.candidates = Array.from(map.values())
+      .sort((a, b) => new Date(b.createdAtIso).getTime() - new Date(a.createdAtIso).getTime())
+      .slice(0, 1000);
+    saveStore(store);
+    res.json({ ok: true, count: store.candidates.length });
+  });
+
+  /**
+   * DELETE /api/v1/candidates/:id
+   */
+  app.delete('/api/v1/candidates/:id', requireLmsApiKey, (req, res) => {
+    const id = req.params.id;
+    const store = loadStore();
+    store.candidates = store.candidates.filter((c) => c.id !== id);
+    saveStore(store);
+    res.json({ ok: true });
+  });
+
+  /**
+   * POST /api/v1/candidates/verify
+   * Public endpoint used by learners on the test Check-In screen to verify Email + 6-digit PIN.
+   */
+  app.post('/api/v1/candidates/verify', (req, res) => {
+    const { email, pin } = req.body as { email?: string; pin?: string };
+    const cleanEmail = (email || '').trim().toLowerCase();
+    const cleanPin = (pin || '').trim();
+    if (!cleanEmail || !cleanPin) {
+      res.status(400).json({ valid: false, error: 'Email and PIN are required.' });
+      return;
+    }
+
+    const store = loadStore();
+    const match = store.candidates.find(
+      (c) => c.email.trim().toLowerCase() === cleanEmail && c.pin.trim() === cleanPin
+    );
+
+    if (!match) {
+      res.status(404).json({ valid: false, error: 'Invalid email or PIN.' });
+      return;
+    }
+
+    res.json({
+      valid: true,
+      candidate: match,
+    });
+  });
+
+  /**
+   * POST /api/v1/submissions/sync
+   * Mirrors completed test submissions so axcelaenglish/lms can pull them via GET /api/v1/submissions.
+   */
+  app.post('/api/v1/submissions/sync', (req, res) => {
+    const { submission } = req.body as { submission?: StoredSubmission };
+    if (!submission || !submission.id) {
+      res.status(400).json({ ok: false, error: 'Valid submission payload is required.' });
+      return;
+    }
+    const store = loadStore();
+    store.submissions = [
+      submission,
+      ...store.submissions.filter((s) => s.id !== submission.id),
+    ].slice(0, 500);
+
+    // Also update matching candidate status to completed
+    const emailLower = (submission.learnerEmail || '').trim().toLowerCase();
+    if (emailLower) {
+      store.candidates = store.candidates.map((c) =>
+        c.email.trim().toLowerCase() === emailLower
+          ? {
+              ...c,
+              status: 'completed',
+              completedAtIso: submission.createdAtIso,
+              submissionId: submission.id,
+            }
+          : c
+      );
+    }
+
+    saveStore(store);
+    res.json({ ok: true, id: submission.id });
+  });
+
+  /**
+   * GET /api/v1/submissions
+   * LMS endpoint to fetch completed CEFR placement scores (filterable by email, organization, since, limit).
+   */
+  app.get('/api/v1/submissions', requireLmsApiKey, (req, res) => {
+    const emailQ = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
+    const orgQ =
+      typeof req.query.organization === 'string' ? req.query.organization.trim().toLowerCase() : '';
+    const sinceQ = typeof req.query.since === 'string' ? Date.parse(req.query.since) : NaN;
+    const maxItems = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+
+    const store = loadStore();
+    let list = store.submissions;
+    if (emailQ) list = list.filter((s) => (s.learnerEmail || '').toLowerCase().includes(emailQ));
+    if (orgQ) list = list.filter((s) => (s.organization || '').toLowerCase().includes(orgQ));
+    if (!Number.isNaN(sinceQ)) {
+      list = list.filter((s) => Date.parse(s.createdAtIso || '') >= sinceQ);
+    }
+
+    res.json({
+      ok: true,
+      total: list.length,
+      submissions: list.slice(0, maxItems),
+    });
+  });
+
+  /**
+   * GET /api/v1/submissions/:id
+   * LMS endpoint to fetch full diagnostic report for a single placement test submission.
+   */
+  app.get('/api/v1/submissions/:id', requireLmsApiKey, (req, res) => {
+    const store = loadStore();
+    const found = store.submissions.find((s) => s.id === req.params.id);
+    if (!found) {
+      res.status(404).json({ ok: false, error: 'Submission not found.' });
+      return;
+    }
+    res.json({ ok: true, submission: found });
+  });
+
+  // ==================== EMAIL INVITE SENDING (SINGLE + BULK WITH CC) ====================
+
+  app.post('/api/invites/send-email', async (req, res) => {
+    try {
+      const { to, cc, subject, text, html } = req.body as {
+        to?: string;
+        cc?: string[];
+        subject?: string;
+        text?: string;
+        html?: string;
+      };
+      if (!to || !subject || !text) {
+        res.status(400).json({ sent: false, error: 'to, subject, and text are required.' });
+        return;
+      }
+      const result = await sendEmailViaResend({ to, cc, subject, text, html });
+      res.status(result.sent ? 200 : 200).json(result);
+    } catch (error) {
+      res.status(500).json({
+        sent: false,
+        configured: Boolean(process.env.RESEND_API_KEY),
+        error: error instanceof Error ? error.message : 'Email sending failed.',
+      });
+    }
+  });
+
+  app.post('/api/invites/send-bulk', async (req, res) => {
+    try {
+      const { items } = req.body as {
+        items?: Array<{
+          id: string;
+          to: string;
+          cc?: string[];
+          subject: string;
+          text: string;
+          html?: string;
+        }>;
+      };
+      if (!Array.isArray(items) || items.length === 0) {
+        res.status(400).json({ ok: false, error: 'items array is required.' });
+        return;
+      }
+      if (!process.env.RESEND_API_KEY?.trim()) {
+        res.json({
+          ok: false,
+          configured: false,
+          sentCount: 0,
+          sentIds: [],
+          error: 'RESEND_API_KEY is not configured.',
+        });
+        return;
+      }
+
+      const sentIds: string[] = [];
+      const failed: Array<{ id: string; to: string; error: string }> = [];
+
+      for (const item of items.slice(0, 100)) {
+        const result = await sendEmailViaResend(item);
+        if (result.sent) {
+          sentIds.push(item.id);
+        } else {
+          failed.push({ id: item.id, to: item.to, error: result.error || 'Failed' });
+        }
+      }
+
+      res.json({
+        ok: true,
+        configured: true,
+        sentCount: sentIds.length,
+        sentIds,
+        failed,
+      });
+    } catch (error) {
+      res.status(500).json({
+        ok: false,
+        configured: Boolean(process.env.RESEND_API_KEY),
+        error: error instanceof Error ? error.message : 'Bulk email failed.',
+      });
+    }
+  });
+
+  return app;
+}
+
+async function startStandaloneServer() {
+  const app = createApiApp();
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -620,11 +1132,14 @@ Evaluate ALL parts thoroughly, transcribe & score every Speaking item in itemEva
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`CEFR Adaptive Placement Server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Axcela English Placement Server listening on http://0.0.0.0:${PORT}`);
   });
 }
 
-createServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+// Only start standalone HTTP listener when not imported by Vercel Serverless Function
+if (!process.env.VERCEL && process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  startStandaloneServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}

@@ -237,9 +237,30 @@ export interface TestSubmission {
   createdAtIso: string;
 }
 
+export type CandidateExamFormChoice = ExamFormId | 'AUTO';
+
+export interface CandidateInvite {
+  id: string;
+  email: string;
+  fullName: string;
+  organization: string;
+  pin: string; // 6-digit random numeric PIN
+  examForm: CandidateExamFormChoice;
+  status: 'pending' | 'sent' | 'completed';
+  createdAtIso: string;
+  sentAtIso?: string;
+  completedAtIso?: string;
+  submissionId?: string;
+  ccEmails?: string[];
+  note?: string;
+}
+
 export interface PlatformSettings {
   webhookUrl: string;
   autoDispatchWebhook: boolean;
+  publicTestUrl?: string;
+  defaultCcEmails?: string;
+  requirePinForLearners?: boolean;
   updatedAtIso?: string;
 }
 

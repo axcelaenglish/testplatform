@@ -14,11 +14,14 @@ import { computeOverallCEFRBand } from './engine/adaptiveEngine';
 import { auth, googleProvider } from './lib/firebase';
 import { dispatchWebhook } from './services/apiService';
 import {
+  deleteCandidateInvite,
   deleteSubmissionFromCloud,
   fetchAllSubmissions,
+  fetchCandidateInvites,
   fetchPlatformSettings,
   fetchQuestionBank,
   isVerifiedAdminEmail,
+  loadLocalInvites,
   loadLocalQuestionBank,
   loadLocalSettings,
   loadLocalSubmissions,
@@ -26,8 +29,11 @@ import {
   saveQuestionBankToCloud,
   saveSubmissionToCloud,
   updateSubmissionWebhookInCloud,
+  upsertCandidateInvite,
+  upsertCandidateInvitesBatch,
 } from './services/storageService';
 import {
+  CandidateInvite,
   CEFRBand,
   CoreTier,
   ExamFormId,
@@ -47,6 +53,8 @@ interface CandidateProfile {
   learnerName: string;
   learnerEmail: string;
   organization: string;
+  assignedExamForm?: ExamFormId;
+  inviteId?: string;
 }
 
 type AdminSandboxState =
@@ -98,6 +106,7 @@ export default function App() {
 
   const [questionBank, setQuestionBank] = useState<QuestionItem[]>(() => loadLocalQuestionBank());
   const [submissions, setSubmissions] = useState<TestSubmission[]>(() => loadLocalSubmissions());
+  const [invites, setInvites] = useState<CandidateInvite[]>(() => loadLocalInvites());
   const [settings, setSettings] = useState<PlatformSettings>(() => loadLocalSettings());
   const [loadingData, setLoadingData] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
@@ -116,13 +125,15 @@ export default function App() {
     if (!authReady) return;
     setLoadingData(true);
     try {
-      const [bankData, subData, settingsData] = await Promise.all([
+      const [bankData, subData, inviteData, settingsData] = await Promise.all([
         fetchQuestionBank(),
         fetchAllSubmissions(isCloudAdmin),
+        fetchCandidateInvites(isCloudAdmin),
         fetchPlatformSettings(isCloudAdmin),
       ]);
       setQuestionBank(bankData);
       setSubmissions(subData);
+      setInvites(inviteData);
       setSettings(settingsData);
     } catch (err) {
       console.error('Data sync warning:', err);
@@ -221,9 +232,51 @@ export default function App() {
     }
 
     await saveSubmissionToCloud(submission, audioSamples);
+
+    // Mirror submission to server API so axcelaenglish/lms can query results via REST API
+    try {
+      await fetch('/api/v1/submissions/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ submission }),
+      });
+    } catch {
+      // Non-blocking
+    }
+
+    // Mark matching candidate invite as completed
+    if (candidate.inviteId) {
+      const matched = invites.find((i) => i.id === candidate.inviteId);
+      if (matched) {
+        const updatedInvite: CandidateInvite = {
+          ...matched,
+          status: 'completed',
+          completedAtIso: submission.createdAtIso,
+          submissionId: submission.id,
+        };
+        const nextInvites = await upsertCandidateInvite(updatedInvite, isCloudAdmin);
+        setInvites(nextInvites);
+      }
+    }
+
     setSubmissions((prev) => [submission, ...prev.filter((s) => s.id !== submission.id)]);
     setLatestSubmission(submission);
     setLearnerStage('completed');
+  };
+
+  const handleUpsertInvite = async (invite: CandidateInvite) => {
+    const next = await upsertCandidateInvite(invite, isCloudAdmin);
+    setInvites(next);
+  };
+
+  const handleUpsertInvitesBatch = async (batch: CandidateInvite[]) => {
+    const next = await upsertCandidateInvitesBatch(batch, isCloudAdmin);
+    setInvites(next);
+  };
+
+  const handleDeleteInvite = async (id: string) => {
+    const next = await deleteCandidateInvite(id, isCloudAdmin);
+    setInvites(next);
   };
 
   const handleDeleteSubmission = async (id: string) => {
@@ -294,6 +347,7 @@ export default function App() {
               user={user}
               isCloudAdmin={isCloudAdmin}
               submissions={submissions}
+              invites={invites}
               questionBank={questionBank}
               settings={settings}
               loadingData={loadingData}
@@ -302,6 +356,9 @@ export default function App() {
               onRefreshData={refreshCloudData}
               onDeleteSubmission={handleDeleteSubmission}
               onUpdateSubmissionWebhook={handleUpdateSubmissionWebhook}
+              onUpsertInvite={handleUpsertInvite}
+              onUpsertInvitesBatch={handleUpsertInvitesBatch}
+              onDeleteInvite={handleDeleteInvite}
               onSaveQuestionBank={handleSaveQuestionBank}
               onSaveSettings={handleSaveSettings}
               onTestSingleQuestion={(question) =>
@@ -395,7 +452,7 @@ export default function App() {
                   </div>
                   <div className="px-5 py-3 bg-slate-50 border border-slate-200 rounded-lg text-center">
                     <p className="text-xs text-slate-500">Speaking</p>
-                    <p className="font-mono-tabular text-3xl font-bold text-[#1E3A8A]">
+                    <p className="font-mono-tabular text-3xl font-bold text-[#13294B]">
                       {adminSandbox.evaluation.speakingBand}
                     </p>
                   </div>
@@ -427,7 +484,7 @@ export default function App() {
                     <div key={c.label} className="p-4 border border-slate-200 rounded-lg">
                       <div className="flex items-center justify-between mb-1.5">
                         <span className="text-xs font-semibold text-slate-900">{c.label}</span>
-                        <span className="font-mono-tabular text-xs font-bold text-[#1E3A8A]">
+                        <span className="font-mono-tabular text-xs font-bold text-[#13294B]">
                           {c.score}/10
                         </span>
                       </div>
@@ -437,8 +494,8 @@ export default function App() {
                 </div>
 
                 {adminSandbox.evaluation.diagnosticReport.recommendedPlacementVi && (
-                  <div className="p-4 bg-[#1E3A8A]/5 border border-[#1E3A8A]/20 rounded-lg space-y-1.5">
-                    <p className="text-xs font-semibold text-[#1E3A8A]">
+                  <div className="p-4 bg-[#13294B]/5 border border-[#13294B]/20 rounded-lg space-y-1.5">
+                    <p className="text-xs font-semibold text-[#13294B]">
                       Đề xuất xếp trình độ từ AI
                       {adminSandbox.evaluation.diagnosticReport.recommendedCourseTrack
                         ? ` · ${adminSandbox.evaluation.diagnosticReport.recommendedCourseTrack}`
@@ -480,7 +537,7 @@ export default function App() {
                             {r.partLabel} ({r.durationSeconds}s)
                           </p>
                           {itemEv && (
-                            <span className="font-mono-tabular text-xs font-bold text-[#1E3A8A]">
+                            <span className="font-mono-tabular text-xs font-bold text-[#13294B]">
                               AI Band: {itemEv.estimatedBand} · {itemEv.score}/10
                             </span>
                           )}
@@ -520,6 +577,7 @@ export default function App() {
               user={user}
               questionCount={questionBank.length}
               demoMode={demoMode}
+              requirePin={Boolean(settings.requirePinForLearners)}
               onToggleDemoMode={setDemoMode}
               onSignIn={() => void handleSignIn()}
               onStartExam={handleStartExam}
@@ -530,6 +588,7 @@ export default function App() {
             <ObjectiveTestView
               learnerName={candidate.learnerName}
               questionBank={questionBank}
+              assignedExamForm={candidate.assignedExamForm}
               demoMode={demoMode}
               onCompletePart1={handleCompletePart1}
             />
@@ -541,13 +600,13 @@ export default function App() {
             part1Result && (
               <main className="max-w-2xl mx-auto px-6 py-14">
                 <section className="bg-white border border-slate-200 rounded-xl p-8 lg:p-10 space-y-6">
-                  <div className="flex items-center gap-2 text-xs font-medium text-emerald-700">
+                  <div className="flex items-center gap-2 text-xs font-medium text-[#0E7C4B]">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
                     <span>Part 1 Complete · Objective Benchmark Recorded</span>
                   </div>
 
                   <div>
-                    <h1 className="font-display text-2xl font-bold text-slate-900 mb-2">
+                    <h1 className="font-display text-2xl font-bold text-[#13294B] mb-2">
                       Ready for Part 2: Integrated Speaking Test
                     </h1>
                     <p className="text-sm text-slate-600 leading-relaxed">
@@ -585,7 +644,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setLearnerStage('part2')}
-                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#1E3A8A] rounded-lg hover:bg-[#172E6E] transition-colors"
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#13294B] rounded-lg hover:bg-[#0C1C36] transition-colors"
                   >
                     <span>Begin Part 2: Integrated Speaking</span>
                     <ArrowRight className="w-4 h-4 shrink-0" />
@@ -625,8 +684,11 @@ export default function App() {
 
         <footer className="border-t border-slate-200 bg-white no-print">
           <div className="max-w-[1280px] mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
-            <span>CEFR Adaptive Placement & Proficiency Platform · Pre-A1 to C1</span>
-            <span>Cambridge & Oxford Integrated Assessment Architecture</span>
+            <span>
+              <strong className="text-[#13294B]">Axcela English Placement Test (CEPT)</strong> ·
+              Confidence for Life
+            </span>
+            <span>CEFR Pre-A1 to C1 · Integrated AI Speaking &amp; LMS API Ready</span>
           </div>
         </footer>
       </div>

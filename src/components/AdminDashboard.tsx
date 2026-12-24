@@ -9,6 +9,7 @@ import {
   Download,
   FileJson,
   FlaskConical,
+  KeyRound,
   Loader2,
   Lock,
   Mic,
@@ -39,6 +40,7 @@ import {
 import { dispatchWebhook } from '../services/apiService';
 import { fetchSpeakingAudioForSubmission } from '../services/storageService';
 import {
+  CandidateInvite,
   CEFRBand,
   CEFR_BAND_ORDER,
   CORE_TIER_ORDER,
@@ -51,12 +53,14 @@ import {
   SpeakingPartNumber,
   TestSubmission,
 } from '../types';
+import { AdminCandidateAccess } from './AdminCandidateAccess';
 import { SpeakingAudioClipPlayer } from './SpeakingAudioClipPlayer';
 
 interface AdminDashboardProps {
   user: User | null;
   isCloudAdmin: boolean;
   submissions: TestSubmission[];
+  invites: CandidateInvite[];
   questionBank: QuestionItem[];
   settings: PlatformSettings;
   loadingData: boolean;
@@ -69,6 +73,9 @@ interface AdminDashboardProps {
     status: TestSubmission['webhookStatus'],
     msg?: string
   ) => Promise<void>;
+  onUpsertInvite: (invite: CandidateInvite) => Promise<void>;
+  onUpsertInvitesBatch: (invites: CandidateInvite[]) => Promise<void>;
+  onDeleteInvite: (id: string) => Promise<void>;
   onSaveQuestionBank: (nextBank: QuestionItem[]) => Promise<void>;
   onSaveSettings: (nextSettings: PlatformSettings) => Promise<void>;
   onTestSingleQuestion: (question: QuestionItem) => void;
@@ -80,7 +87,7 @@ interface AdminDashboardProps {
   }) => void;
 }
 
-type AdminTab = 'submissions' | 'bank' | 'sandbox' | 'webhook';
+type AdminTab = 'candidates' | 'submissions' | 'bank' | 'sandbox' | 'webhook';
 
 const DEFAULT_ADMIN_PIN = 'admin123';
 
@@ -130,6 +137,7 @@ export function AdminDashboard({
   user,
   isCloudAdmin,
   submissions,
+  invites,
   questionBank,
   settings,
   loadingData,
@@ -138,6 +146,9 @@ export function AdminDashboard({
   onRefreshData,
   onDeleteSubmission,
   onUpdateSubmissionWebhook,
+  onUpsertInvite,
+  onUpsertInvitesBatch,
+  onDeleteInvite,
   onSaveQuestionBank,
   onSaveSettings,
   onTestSingleQuestion,
@@ -148,7 +159,7 @@ export function AdminDashboard({
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('submissions');
+  const [activeTab, setActiveTab] = useState<AdminTab>('candidates');
   const [selectedSubmissionId, setSelectedSubmissionId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [bandFilter, setBandFilter] = useState<CEFRBand | 'ALL'>('ALL');
@@ -656,7 +667,7 @@ export function AdminDashboard({
     return (
       <main className="max-w-md mx-auto px-6 py-16">
         <section className="bg-white border border-slate-200 rounded-xl p-8">
-          <div className="w-10 h-10 rounded-lg bg-slate-100 text-[#1E3A8A] flex items-center justify-center mb-5">
+          <div className="w-10 h-10 rounded-lg bg-slate-100 text-[#13294B] flex items-center justify-center mb-5">
             <Lock className="w-5 h-5" />
           </div>
           <h1 className="font-display text-xl font-semibold text-slate-900 mb-1.5">
@@ -670,7 +681,7 @@ export function AdminDashboard({
           <button
             type="button"
             onClick={onSignIn}
-            className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#1E3A8A] rounded-lg hover:bg-[#172E6E] transition-colors mb-5"
+            className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#13294B] rounded-lg hover:bg-[#0C1C36] transition-colors mb-5"
           >
             {user ? 'Switch Google Account (Admin)' : 'Sign In with Admin Google Account'}
           </button>
@@ -695,7 +706,7 @@ export function AdminDashboard({
                 value={pinInput}
                 onChange={(e) => setPinInput(e.target.value)}
                 placeholder="Enter PIN"
-                className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A]"
+                className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#13294B]/20 focus:border-[#13294B]"
               />
             </div>
             {pinError && <p className="text-xs text-red-700">{pinError}</p>}
@@ -747,7 +758,7 @@ export function AdminDashboard({
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#1E3A8A] rounded-lg hover:bg-[#172E6E] transition-colors"
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#13294B] rounded-lg hover:bg-[#0C1C36] transition-colors"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>Print / Export PDF Report</span>
@@ -782,7 +793,7 @@ export function AdminDashboard({
 
             <div className="px-6 py-4 bg-slate-50 border border-slate-200 rounded-xl text-center min-w-[175px]">
               <p className="text-xs text-slate-500 mb-1">Overall CEFR Band</p>
-              <p className="font-mono-tabular text-4xl font-bold text-[#1E3A8A]">
+              <p className="font-mono-tabular text-4xl font-bold text-[#13294B]">
                 {sub.overallBand}
               </p>
             </div>
@@ -867,9 +878,9 @@ export function AdminDashboard({
           {/* AI Proposed Overall Placement & Recommendation */}
           {(sub.diagnosticReport.recommendedPlacementVi ||
             sub.diagnosticReport.recommendedCourseTrack) && (
-            <section className="p-5 bg-[#1E3A8A]/5 border border-[#1E3A8A]/20 rounded-xl space-y-2">
+            <section className="p-5 bg-[#13294B]/5 border border-[#13294B]/20 rounded-xl space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-display text-sm font-semibold text-[#1E3A8A]">
+                <h2 className="font-display text-sm font-semibold text-[#13294B]">
                   Đề xuất kết quả & xếp trình độ tổng hợp từ AI (All-Parts Placement Proposal)
                 </h2>
                 {sub.diagnosticReport.recommendedCourseTrack && (
@@ -1046,13 +1057,13 @@ export function AdminDashboard({
                 <div key={c.key} className="p-4 border border-slate-200 rounded-lg">
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-xs font-semibold text-slate-900">{c.label}</span>
-                    <span className="font-mono-tabular text-xs font-bold text-[#1E3A8A]">
+                    <span className="font-mono-tabular text-xs font-bold text-[#13294B]">
                       {c.score}/10
                     </span>
                   </div>
                   <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mb-2.5">
                     <div
-                      className="h-full bg-[#1E3A8A]"
+                      className="h-full bg-[#13294B]"
                       style={{ width: `${Math.min(100, c.score * 10)}%` }}
                     />
                   </div>
@@ -1078,7 +1089,7 @@ export function AdminDashboard({
                       Original Learner Utterance → Target {up.targetBand}
                     </p>
                     <p className="text-sm text-slate-600 italic">“{up.original}”</p>
-                    <p className="text-sm font-medium text-[#1E3A8A]">“{up.upgraded}”</p>
+                    <p className="text-sm font-medium text-[#13294B]">“{up.upgraded}”</p>
                     <p className="text-xs text-slate-600">{up.reasonVi}</p>
                   </div>
                 ))}
@@ -1126,7 +1137,7 @@ export function AdminDashboard({
                         </span>
                       </div>
                       {itemEv && (
-                        <span className="font-mono-tabular text-xs font-bold text-[#1E3A8A] bg-[#1E3A8A]/8 px-2.5 py-1 rounded-md">
+                        <span className="font-mono-tabular text-xs font-bold text-[#13294B] bg-[#13294B]/8 px-2.5 py-1 rounded-md">
                           AI: {itemEv.estimatedBand} · {itemEv.score}/10
                         </span>
                       )}
@@ -1136,7 +1147,7 @@ export function AdminDashboard({
                       <strong>Prompt:</strong> {resp.prompt}
                     </p>
                     {resp.selectedPhotoTitles && resp.selectedPhotoTitles.length > 0 && (
-                      <p className="text-xs text-[#1E3A8A]">
+                      <p className="text-xs text-[#13294B]">
                         <strong>Chosen Photos:</strong> {resp.selectedPhotoTitles.join(' + ')}
                       </p>
                     )}
@@ -1155,7 +1166,7 @@ export function AdminDashboard({
                           Văn bản bài nói (Transcript)
                         </span>
                         {usedAiTranscription && (
-                          <span className="text-[#1E3A8A] font-medium">
+                          <span className="text-[#13294B] font-medium">
                             AI gỡ băng chuẩn hóa từ audio
                           </span>
                         )}
@@ -1236,7 +1247,7 @@ export function AdminDashboard({
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-5">
           <p className="text-xs text-slate-500 mb-1">Median Overall CEFR</p>
-          <p className="font-mono-tabular text-2xl font-bold text-[#1E3A8A]">{averageBandLabel}</p>
+          <p className="font-mono-tabular text-2xl font-bold text-[#13294B]">{averageBandLabel}</p>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-5">
           <p className="text-xs text-slate-500 mb-1">Active Question Bank</p>
@@ -1258,11 +1269,26 @@ export function AdminDashboard({
           type="button"
           onClick={() => {
             stopAdminAudio();
+            setActiveTab('candidates');
+          }}
+          className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+            activeTab === 'candidates'
+              ? 'bg-white text-[#13294B] shadow-sm'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <KeyRound className="w-3.5 h-3.5 text-[#0E7C4B]" />
+          <span>Tài khoản &amp; Mã PIN ({invites.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            stopAdminAudio();
             setActiveTab('submissions');
           }}
           className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
             activeTab === 'submissions'
-              ? 'bg-white text-slate-900 shadow-sm'
+              ? 'bg-white text-[#13294B] shadow-sm'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
@@ -1274,7 +1300,7 @@ export function AdminDashboard({
           onClick={() => setActiveTab('bank')}
           className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
             activeTab === 'bank'
-              ? 'bg-white text-slate-900 shadow-sm'
+              ? 'bg-white text-[#13294B] shadow-sm'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
@@ -1289,7 +1315,7 @@ export function AdminDashboard({
           }}
           className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
             activeTab === 'sandbox'
-              ? 'bg-white text-slate-900 shadow-sm'
+              ? 'bg-white text-[#13294B] shadow-sm'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
@@ -1304,14 +1330,27 @@ export function AdminDashboard({
           }}
           className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
             activeTab === 'webhook'
-              ? 'bg-white text-slate-900 shadow-sm'
+              ? 'bg-white text-[#13294B] shadow-sm'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
           <Settings className="w-3.5 h-3.5" />
-          <span>Webhook & Auto-Report</span>
+          <span>LMS API &amp; Webhook</span>
         </button>
       </div>
+
+      {/* ==================== TAB 0: CANDIDATE ACCOUNTS & PIN ==================== */}
+      {activeTab === 'candidates' && (
+        <AdminCandidateAccess
+          invites={invites}
+          submissions={submissions}
+          settings={settings}
+          onUpsertInvite={onUpsertInvite}
+          onUpsertInvitesBatch={onUpsertInvitesBatch}
+          onDeleteInvite={onDeleteInvite}
+          onSaveSettings={onSaveSettings}
+        />
+      )}
 
       {/* ==================== TAB 1: SUBMISSIONS TABLE ==================== */}
       {activeTab === 'submissions' && (
@@ -1324,7 +1363,7 @@ export function AdminDashboard({
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Search learner name, email, or cohort..."
-                className="w-full pl-9 pr-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A]"
+                className="w-full pl-9 pr-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#13294B]/20 focus:border-[#13294B]"
               />
             </div>
 
@@ -1336,7 +1375,7 @@ export function AdminDashboard({
                 id="bandFilter"
                 value={bandFilter}
                 onChange={(e) => setBandFilter(e.target.value as CEFRBand | 'ALL')}
-                className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1E3A8A]"
+                className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#13294B]"
               >
                 <option value="ALL">All Bands</option>
                 {CEFR_BAND_ORDER.map((b) => (
@@ -1388,7 +1427,7 @@ export function AdminDashboard({
                             {sub.organization ? ` · ${sub.organization}` : ''}
                           </p>
                         </td>
-                        <td className="py-3.5 px-4 font-mono-tabular font-bold text-[#1E3A8A]">
+                        <td className="py-3.5 px-4 font-mono-tabular font-bold text-[#13294B]">
                           {sub.overallBand}
                         </td>
                         <td className="py-3.5 px-4 font-mono-tabular text-slate-700">
@@ -1421,7 +1460,7 @@ export function AdminDashboard({
                             <button
                               type="button"
                               onClick={() => setSelectedSubmissionId(sub.id)}
-                              className="px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] bg-[#1E3A8A]/8 rounded-md hover:bg-[#1E3A8A]/15 transition-colors"
+                              className="px-3 py-1.5 text-xs font-semibold text-[#13294B] bg-[#13294B]/8 rounded-md hover:bg-[#13294B]/15 transition-colors"
                             >
                               View Report
                             </button>
@@ -1465,7 +1504,7 @@ export function AdminDashboard({
                 <button
                   type="button"
                   onClick={() => setBankFormFilter('ALL')}
-                  className="text-xs font-semibold text-[#1E3A8A] hover:underline"
+                  className="text-xs font-semibold text-[#13294B] hover:underline"
                 >
                   Show All 5 Forms ({questionBank.length})
                 </button>
@@ -1482,12 +1521,12 @@ export function AdminDashboard({
                     onClick={() => setBankFormFilter(isSelected ? 'ALL' : f.formId)}
                     className={`p-3.5 rounded-lg border text-left transition-colors ${
                       isSelected
-                        ? 'border-[#1E3A8A] bg-[#1E3A8A]/6 ring-1 ring-[#1E3A8A]'
+                        ? 'border-[#13294B] bg-[#13294B]/6 ring-1 ring-[#13294B]'
                         : 'border-slate-200 bg-slate-50/50 hover:bg-slate-50'
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="font-mono-tabular text-sm font-bold text-[#1E3A8A]">
+                      <span className="font-mono-tabular text-sm font-bold text-[#13294B]">
                         {f.formId}
                       </span>
                       <span className="font-mono-tabular text-xs font-semibold text-slate-900">
@@ -1520,7 +1559,7 @@ export function AdminDashboard({
                 <button
                   type="button"
                   onClick={() => setShowImportPanel((v) => !v)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] bg-[#1E3A8A]/8 rounded-lg hover:bg-[#1E3A8A]/15"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#13294B] bg-[#13294B]/8 rounded-lg hover:bg-[#13294B]/15"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   <span>{showImportPanel ? 'Hide JSON Import' : 'Bulk Import JSON'}</span>
@@ -1569,7 +1608,7 @@ export function AdminDashboard({
                 <tbody className="divide-y divide-slate-200 font-mono-tabular">
                   {tierSkillMatrix.map((row) => (
                     <tr key={row.tier} className="hover:bg-slate-50/70">
-                      <td className="py-2.5 px-6 font-semibold text-[#1E3A8A]">{row.tier}</td>
+                      <td className="py-2.5 px-6 font-semibold text-[#13294B]">{row.tier}</td>
                       <td className="py-2.5 px-4 text-right text-xs text-slate-500">
                         {row.blueprint.listening}L · {row.blueprint.reading}R ·{' '}
                         {row.blueprint.use_of_english}UoE ({row.blueprint.total})
@@ -1600,7 +1639,7 @@ export function AdminDashboard({
                                 bankFormFilter === 'ALL' ? undefined : bankFormFilter
                               );
                             }}
-                            className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-[#1E3A8A] rounded-md hover:bg-[#172E6E]"
+                            className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-[#13294B] rounded-md hover:bg-[#0C1C36]"
                           >
                             <Play className="w-3 h-3" />
                             <span>
@@ -1646,7 +1685,7 @@ export function AdminDashboard({
                 value={importJsonText}
                 onChange={(e) => setImportJsonText(e.target.value)}
                 placeholder='Paste JSON array here, e.g. [{"id":"b2-r-10","tier":"B2","skill":"reading","type":"mcq","prompt":"...","options":[...],"correctAnswer":"...","learningPoint":"...","explanation":"..."}]'
-                className="w-full p-3.5 font-mono-tabular text-xs text-slate-800 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A]"
+                className="w-full p-3.5 font-mono-tabular text-xs text-slate-800 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#13294B]/20 focus:border-[#13294B]"
               />
 
               <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1675,7 +1714,7 @@ export function AdminDashboard({
                   type="button"
                   disabled={savingBank}
                   onClick={() => void handleImportJson()}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-[#1E3A8A] rounded-lg hover:bg-[#172E6E] transition-colors disabled:bg-slate-300"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#13294B] rounded-lg hover:bg-[#0C1C36] transition-colors disabled:bg-slate-300"
                 >
                   {savingBank ? 'Saving...' : 'Validate & Import JSON'}
                 </button>
@@ -1718,7 +1757,7 @@ export function AdminDashboard({
                   value={bankSearch}
                   onChange={(e) => setBankSearch(e.target.value)}
                   placeholder="Search prompt, audio script, passage, learning point, or ID..."
-                  className="w-full pl-9 pr-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#1E3A8A]"
+                  className="w-full pl-9 pr-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#13294B]"
                 />
               </div>
 
@@ -1794,7 +1833,7 @@ export function AdminDashboard({
                     setBankSkillFilter('ALL');
                     setBankSearch('');
                   }}
-                  className="text-[#1E3A8A] font-medium hover:underline"
+                  className="text-[#13294B] font-medium hover:underline"
                 >
                   Clear filters
                 </button>
@@ -1820,7 +1859,7 @@ export function AdminDashboard({
                               <span className="font-semibold text-slate-800">{itemForm}</span> ·{' '}
                             </>
                           )}
-                          <span className="font-bold text-[#1E3A8A]">{q.tier}</span> ·{' '}
+                          <span className="font-bold text-[#13294B]">{q.tier}</span> ·{' '}
                           <span className="font-medium text-slate-700">
                             {SKILL_DISPLAY[q.skill]}
                           </span>{' '}
@@ -1839,7 +1878,7 @@ export function AdminDashboard({
                             stopAdminAudio();
                             onTestSingleQuestion(q);
                           }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1E3A8A] rounded-md hover:bg-[#172E6E] transition-colors"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#13294B] rounded-md hover:bg-[#0C1C36] transition-colors"
                         >
                           <Play className="w-3 h-3" />
                           <span>Test Item Live</span>
@@ -1880,7 +1919,7 @@ export function AdminDashboard({
                           <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5">
-                                <Volume2 className="w-3.5 h-3.5 text-[#1E3A8A]" />
+                                <Volume2 className="w-3.5 h-3.5 text-[#13294B]" />
                                 <span>
                                   Audio Script ({q.audioVoice || 'Kore'}
                                   {q.audioStyle ? ` · ${q.audioStyle}` : ''})
@@ -2064,7 +2103,7 @@ export function AdminDashboard({
                   id="sandboxFormSelect"
                   value={sandboxExamForm}
                   onChange={(e) => setSandboxExamForm(e.target.value as ExamFormId | 'AUTO')}
-                  className="w-full px-3 py-2 text-xs font-mono-tabular font-semibold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1E3A8A]"
+                  className="w-full px-3 py-2 text-xs font-mono-tabular font-semibold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#13294B]"
                 >
                   <option value="AUTO">Auto-Rotate (Forms A–E)</option>
                   {EXAM_FORMS.map((f) => (
@@ -2085,7 +2124,7 @@ export function AdminDashboard({
                     className="p-4 border border-slate-200 rounded-lg bg-slate-50/50 flex flex-col justify-between gap-3"
                   >
                     <div>
-                      <p className="font-mono-tabular text-lg font-bold text-[#1E3A8A]">{tier}</p>
+                      <p className="font-mono-tabular text-lg font-bold text-[#13294B]">{tier}</p>
                       <p className="text-[11px] text-slate-600 mt-0.5 font-mono-tabular">
                         {bp.total} items ({bp.listening}L · {bp.reading}R · {bp.use_of_english}UoE)
                       </p>
@@ -2098,7 +2137,7 @@ export function AdminDashboard({
                           sandboxExamForm === 'AUTO' ? undefined : sandboxExamForm
                         )
                       }
-                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#1E3A8A] rounded-md hover:bg-[#172E6E] transition-colors"
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#13294B] rounded-md hover:bg-[#0C1C36] transition-colors"
                     >
                       <Play className="w-3 h-3" />
                       <span>
@@ -2136,7 +2175,7 @@ export function AdminDashboard({
                   id="sandboxAnchor"
                   value={sandboxAnchorBand}
                   onChange={(e) => setSandboxAnchorBand(e.target.value as CEFRBand)}
-                  className="w-full px-3.5 py-2.5 text-sm font-mono-tabular text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1E3A8A]"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono-tabular text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#13294B]"
                 >
                   {CEFR_BAND_ORDER.map((b) => (
                     <option key={b} value={b}>
@@ -2163,7 +2202,7 @@ export function AdminDashboard({
                   onChange={(e) =>
                     setSandboxStartPart(Number(e.target.value) as SpeakingPartNumber)
                   }
-                  className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1E3A8A]"
+                  className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#13294B]"
                 >
                   {SPEAKING_PART_OPTIONS.map((p) => (
                     <option key={p.part} value={p.part}>
@@ -2187,7 +2226,7 @@ export function AdminDashboard({
                   id="sandboxPhotoSet"
                   value={sandboxPhotoSet}
                   onChange={(e) => setSandboxPhotoSet(e.target.value as 'A' | 'B')}
-                  className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1E3A8A]"
+                  className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#13294B]"
                 >
                   <option value="A">Set A — Workplace Wellbeing (4 Photos)</option>
                   <option value="B">Set B — Modern Workstyles (4 Photos)</option>
@@ -2208,7 +2247,7 @@ export function AdminDashboard({
                     photoSetChoice: sandboxPhotoSet,
                   })
                 }
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#1E3A8A] rounded-lg hover:bg-[#172E6E] transition-colors"
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#13294B] rounded-lg hover:bg-[#0C1C36] transition-colors"
               >
                 <Mic className="w-4 h-4" />
                 <span>
@@ -2238,7 +2277,7 @@ export function AdminDashboard({
                         photoSetChoice: sandboxPhotoSet,
                       })
                     }
-                    className="w-full px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] bg-white border border-slate-300 rounded-md hover:bg-slate-100 transition-colors"
+                    className="w-full px-3 py-1.5 text-xs font-semibold text-[#13294B] bg-white border border-slate-300 rounded-md hover:bg-slate-100 transition-colors"
                   >
                     Jump to Part {p.part}
                   </button>
@@ -2285,84 +2324,132 @@ export function AdminDashboard({
         </div>
       )}
 
-      {/* ==================== TAB 4: WEBHOOK SETTINGS ==================== */}
+      {/* ==================== TAB 4: LMS API & WEBHOOK SETTINGS ==================== */}
       {activeTab === 'webhook' && (
-        <section className="bg-white border border-slate-200 rounded-xl p-7 max-w-2xl space-y-6">
-          <div>
-            <h2 className="font-display text-lg font-semibold text-slate-900 mb-1">
-              Automated External Reporting Webhook
-            </h2>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              Connect a Google Apps Script Web App URL (for Google Sheets), Supabase REST endpoint,
-              or Make/Zapier webhook. Whenever a learner finishes the test, the complete CEFR JSON
-              payload is automatically POSTed via the server proxy.
-            </p>
-          </div>
-
-          <form onSubmit={(e) => void handleSaveWebhookSettings(e)} className="space-y-5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <section className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-7 space-y-6">
             <div>
-              <label
-                htmlFor="webhookUrl"
-                className="block text-xs font-medium text-slate-700 mb-1.5"
-              >
-                Webhook Endpoint URL (HTTPS)
-              </label>
-              <input
-                id="webhookUrl"
-                type="url"
-                value={webhookUrlInput}
-                onChange={(e) => setWebhookUrlInput(e.target.value)}
-                placeholder="https://script.google.com/macros/s/.../exec"
-                className="w-full px-3.5 py-2.5 text-sm font-mono-tabular text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A]"
-              />
+              <h2 className="font-display text-lg font-semibold text-[#13294B] mb-1">
+                Outbound Webhook (Đẩy kết quả tự động sang LMS / Sheets)
+              </h2>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Gắn URL webhook của <strong>axcelaenglish/lms</strong> (hoặc Google Apps Script /
+                Supabase / Make). Ngay khi học viên hoàn thành bài test, hệ thống tự động POST trọn
+                bộ điểm CEFR (Overall, Listening, Reading, Use of English, Speaking) &amp; báo cáo
+                học thuật.
+              </p>
             </div>
 
-            <label className="flex items-center gap-3 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={autoDispatchInput}
-                onChange={(e) => setAutoDispatchInput(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-300 text-[#1E3A8A]"
-              />
-              <span className="text-sm text-slate-700">
-                Automatically POST results to this webhook immediately when a candidate submits
-              </span>
-            </label>
-
-            {webhookStatusMsg && (
-              <div
-                className={`p-3.5 rounded-lg border text-xs font-medium flex items-center gap-2 ${
-                  webhookStatusMsg.type === 'success'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-red-50 border-red-200 text-red-800'
-                }`}
-              >
-                {webhookStatusMsg.type === 'success' && (
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                )}
-                <span>{webhookStatusMsg.text}</span>
+            <form onSubmit={(e) => void handleSaveWebhookSettings(e)} className="space-y-5">
+              <div>
+                <label
+                  htmlFor="webhookUrl"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  Webhook Endpoint URL (HTTPS)
+                </label>
+                <input
+                  id="webhookUrl"
+                  type="url"
+                  value={webhookUrlInput}
+                  onChange={(e) => setWebhookUrlInput(e.target.value)}
+                  placeholder="https://lms.axcela.vn/api/webhooks/placement-test"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono-tabular text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#13294B]/20 focus:border-[#13294B]"
+                />
               </div>
-            )}
 
-            <div className="flex flex-wrap items-center gap-3 pt-2">
-              <button
-                type="submit"
-                className="px-5 py-2.5 text-xs font-semibold text-white bg-[#1E3A8A] rounded-lg hover:bg-[#172E6E] transition-colors"
-              >
-                Save Webhook Settings
-              </button>
-              <button
-                type="button"
-                disabled={testingWebhook || !webhookUrlInput.trim()}
-                onClick={() => void handleTestWebhook()}
-                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>{testingWebhook ? 'Testing...' : 'Test Webhook'}</span>
-              </button>
+              <label className="flex items-center gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoDispatchInput}
+                  onChange={(e) => setAutoDispatchInput(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-[#13294B]"
+                />
+                <span className="text-sm text-slate-700">
+                  Tự động đẩy kết quả về LMS ngay lập tức khi thí sinh nộp bài
+                </span>
+              </label>
+
+              {webhookStatusMsg && (
+                <div
+                  className={`p-3.5 rounded-lg border text-xs font-medium flex items-center gap-2 ${
+                    webhookStatusMsg.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-red-50 border-red-200 text-red-800'
+                  }`}
+                >
+                  {webhookStatusMsg.type === 'success' && (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{webhookStatusMsg.text}</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-3 pt-2">
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 text-xs font-semibold text-white bg-[#13294B] rounded-lg hover:bg-[#0C1C36] transition-colors"
+                >
+                  Save Webhook Settings
+                </button>
+                <button
+                  type="button"
+                  disabled={testingWebhook || !webhookUrlInput.trim()}
+                  onClick={() => void handleTestWebhook()}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{testingWebhook ? 'Testing...' : 'Test Webhook'}</span>
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <section className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-7 space-y-5">
+            <div>
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#E6F5EE] text-[#0E7C4B] mb-2">
+                REST API v1 · Ready for axcelaenglish/lms
+              </span>
+              <h2 className="font-display text-lg font-semibold text-[#13294B] mb-1">
+                Axcela LMS Integration API
+              </h2>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Gọi trực tiếp từ backend của <code>axcelaenglish/lms</code> để tạo tài khoản + mã
+                PIN cho học viên mới hoặc đồng bộ bảng điểm CEFR về hồ sơ học viên trên LMS. Gửi
+                header <code>x-api-key: &lt;LMS_API_KEY&gt;</code> (cấu hình trong Vercel Env).
+              </p>
             </div>
-          </form>
-        </section>
+
+            <div className="space-y-3 text-xs font-mono-tabular">
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
+                <p className="font-bold text-[#0E7C4B]">POST /api/v1/candidates</p>
+                <p className="font-sans text-slate-600 mt-0.5">
+                  Tạo tài khoản thí sinh + mã PIN 6 số từ LMS. Trả về{' '}
+                  <code>{`{ candidate, testLink, shortMessage }`}</code>.
+                </p>
+              </div>
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
+                <p className="font-bold text-[#13294B]">GET /api/v1/candidates?email=...</p>
+                <p className="font-sans text-slate-600 mt-0.5">
+                  Tra cứu danh sách tài khoản thí sinh, mã PIN &amp; trạng thái đã thi hay chưa.
+                </p>
+              </div>
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
+                <p className="font-bold text-[#13294B]">GET /api/v1/submissions?email=...</p>
+                <p className="font-sans text-slate-600 mt-0.5">
+                  Lấy danh sách kết quả thi CEFR (Overall, Listening, Reading, Use of English,
+                  Speaking) để cập nhật trình độ đầu vào trên LMS.
+                </p>
+              </div>
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
+                <p className="font-bold text-[#13294B]">GET /api/v1/submissions/:id</p>
+                <p className="font-sans text-slate-600 mt-0.5">
+                  Lấy chi tiết báo cáo chẩn đoán học thuật (Diagnostic Report) của 1 lượt thi.
+                </p>
+              </div>
+            </div>
+          </section>
+        </div>
       )}
     </main>
   );
