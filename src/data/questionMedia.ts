@@ -1,16 +1,26 @@
 import { ImageChoiceOption } from '../types';
+import cafeImg from '../assets/images/speaking_scene_cafe_1798039905969.jpg';
+import officeImg from '../assets/images/speaking_scene_office_1798039907095.jpg';
+import commuteImg from '../assets/images/speaking_scene_commute_1798039907032.jpg';
+import hybridImg from '../assets/images/speaking_scene_hybrid_work_1798039907917.jpg';
+import hotelImg from '../assets/images/listen_hotel_lobby_1798041218825.jpg';
+import trainImg from '../assets/images/listen_train_platform_1798041220222.jpg';
+import warehouseImg from '../assets/images/listen_warehouse_logistics_1798041221787.jpg';
+import homeOfficeImg from '../assets/images/listen_home_office_1798041220778.jpg';
+import seminarImg from '../assets/images/listen_auditorium_talk_1798041220815.jpg';
+import parkLunchImg from '../assets/images/listen_park_lunch_1798041225697.jpg';
 
 export const SCENE_IMAGES = {
-  cafe: '/src/assets/images/speaking_scene_cafe_1798039905969.jpg',
-  office: '/src/assets/images/speaking_scene_office_1798039907095.jpg',
-  commute: '/src/assets/images/speaking_scene_commute_1798039907032.jpg',
-  hybrid: '/src/assets/images/speaking_scene_hybrid_work_1798039907917.jpg',
-  hotel: '/src/assets/images/listen_hotel_lobby_1798041218825.jpg',
-  train: '/src/assets/images/listen_train_platform_1798041220222.jpg',
-  warehouse: '/src/assets/images/listen_warehouse_logistics_1798041221787.jpg',
-  homeOffice: '/src/assets/images/listen_home_office_1798041220778.jpg',
-  seminar: '/src/assets/images/listen_auditorium_talk_1798041220815.jpg',
-  parkLunch: '/src/assets/images/listen_park_lunch_1798041225697.jpg',
+  cafe: cafeImg,
+  office: officeImg,
+  commute: commuteImg,
+  hybrid: hybridImg,
+  hotel: hotelImg,
+  train: trainImg,
+  warehouse: warehouseImg,
+  homeOffice: homeOfficeImg,
+  seminar: seminarImg,
+  parkLunch: parkLunchImg,
 } as const;
 
 export const TRAVEL_SERVICE_PHOTOS: ImageChoiceOption[] = [

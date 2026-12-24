@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Pause, Play, Volume2 } from 'lucide-react';
 import {
   gradeObjectiveQuestion,
+  inferFormIdFromQuestion,
+  pickRandomExamForm,
   randomizeQuestionVariant,
   shuffleArray,
 } from '../engine/adaptiveEngine';
@@ -11,6 +13,7 @@ import {
   CEFR_BAND_ORDER,
   CORE_TIER_ORDER,
   CoreTier,
+  ExamFormId,
   ObjectiveAnswerRecord,
   ObjectiveSkill,
   Part1Result,
@@ -24,6 +27,7 @@ type CompStageKey = 'use_of_english' | 'reading' | 'listening' | 'cross_check';
 
 interface SavedCompSession {
   email: string;
+  examForm: ExamFormId;
   savedAtIso: string;
   stage: CompStageKey;
   inRestStop: boolean;
@@ -39,7 +43,7 @@ interface SavedCompSession {
   elapsedSeconds: number;
 }
 
-const RESUME_KEY_PREFIX = 'axcela_comp_resume_v1_';
+const RESUME_KEY_PREFIX = 'axcela_comp_resume_v2_';
 
 export function getSavedComprehensiveSession(email: string): SavedCompSession | null {
   try {
@@ -158,17 +162,20 @@ function pickNextQuestions(
   skill: ObjectiveSkill,
   tier: CoreTier,
   usedIds: Set<string>,
-  preferPassageBatch: boolean
+  preferPassageBatch: boolean,
+  preferredSubSkill?: 'grammar' | 'vocabulary'
 ): QuestionItem[] {
   const candidatesForTier = (t: CoreTier) =>
     bank.filter((q) => q.skill === skill && q.tier === t && !usedIds.has(q.id));
 
   let pool = candidatesForTier(tier);
   if (pool.length === 0) {
-    // Search nearest adjacent tiers cleanly
     const baseIdx = tierIndex(tier);
     for (let dist = 1; dist < CORE_TIER_ORDER.length; dist++) {
-      const up = baseIdx + dist < CORE_TIER_ORDER.length ? candidatesForTier(CORE_TIER_ORDER[baseIdx + dist]) : [];
+      const up =
+        baseIdx + dist < CORE_TIER_ORDER.length
+          ? candidatesForTier(CORE_TIER_ORDER[baseIdx + dist])
+          : [];
       const down = baseIdx - dist >= 0 ? candidatesForTier(CORE_TIER_ORDER[baseIdx - dist]) : [];
       if (up.length > 0) {
         pool = up;
@@ -183,7 +190,15 @@ function pickNextQuestions(
 
   if (pool.length === 0) return [];
 
-  // For Reading, keep 3-question passage groups together so candidate reads 1 passage → 3 items
+  // Same-subSkill Double-Check (e.g., missed Grammar at B1 -> immediately serve another B1 Grammar item!)
+  if (preferredSubSkill) {
+    const sameSubPool = pool.filter((q) => q.subSkill === preferredSubSkill);
+    if (sameSubPool.length > 0) {
+      return [randomizeQuestionVariant(shuffleArray(sameSubPool)[0])];
+    }
+  }
+
+  // For Reading, keep 3-question passage groups together so candidate reads 1 passage -> 3 items
   if (preferPassageBatch) {
     const passageItem = pool.find((q) => q.passageGroupId);
     if (passageItem?.passageGroupId) {
@@ -200,6 +215,7 @@ interface ComprehensiveTestViewProps {
   learnerName: string;
   learnerEmail: string;
   questionBank: QuestionItem[];
+  assignedExamForm?: ExamFormId;
   demoMode?: boolean;
   onSaveAndPause: () => void;
   onCompletePart1: (result: Part1Result) => void;
@@ -209,15 +225,28 @@ export function ComprehensiveTestView({
   learnerName,
   learnerEmail,
   questionBank,
+  assignedExamForm,
   demoMode = false,
   onSaveAndPause,
   onCompletePart1,
 }: ComprehensiveTestViewProps) {
   const saved = useMemo(() => getSavedComprehensiveSession(learnerEmail), [learnerEmail]);
+  const [examForm] = useState<ExamFormId>(
+    () => saved?.examForm ?? assignedExamForm ?? pickRandomExamForm()
+  );
+
+  // Strictly scope to the single assigned 108-item Exam Form (0% overlap across Form A-E)
+  const formScopedBank = useMemo(() => {
+    const scoped = questionBank.filter((q) => inferFormIdFromQuestion(q) === examForm);
+    return scoped.length >= 60 ? scoped : questionBank;
+  }, [questionBank, examForm]);
 
   const [stage, setStage] = useState<CompStageKey>(saved?.stage ?? 'use_of_english');
   const [inRestStop, setInRestStop] = useState<boolean>(saved?.inRestStop ?? false);
   const [currentTier, setCurrentTier] = useState<CoreTier>(saved?.currentTier ?? 'A2');
+  const [doubleCheckSubSkill, setDoubleCheckSubSkill] = useState<
+    'grammar' | 'vocabulary' | undefined
+  >(undefined);
   const [usedIds, setUsedIds] = useState<Set<string>>(() => new Set(saved?.usedIds ?? []));
   const [answers, setAnswers] = useState<ObjectiveAnswerRecord[]>(saved?.answers ?? []);
   const [stageCount, setStageCount] = useState<number>(saved?.stageCount ?? 0);
@@ -252,11 +281,12 @@ export function ComprehensiveTestView({
     const activeSkill: ObjectiveSkill =
       stage === 'cross_check' ? crossSkillTarget || 'listening' : stage;
     const nextBatch = pickNextQuestions(
-      questionBank,
+      formScopedBank,
       activeSkill,
       currentTier,
       usedIds,
-      activeSkill === 'reading'
+      activeSkill === 'reading',
+      activeSkill === 'use_of_english' ? doubleCheckSubSkill : undefined
     );
     if (nextBatch.length > 0) {
       const nextUsed = new Set(usedIds);
@@ -264,7 +294,16 @@ export function ComprehensiveTestView({
       setUsedIds(nextUsed);
       setQueue(nextBatch);
     }
-  }, [inRestStop, queue.length, stage, crossSkillTarget, questionBank, currentTier, usedIds]);
+  }, [
+    inRestStop,
+    queue.length,
+    stage,
+    crossSkillTarget,
+    formScopedBank,
+    currentTier,
+    usedIds,
+    doubleCheckSubSkill,
+  ]);
 
   // Track elapsed time (paused during rest stops)
   useEffect(() => {
@@ -288,6 +327,7 @@ export function ComprehensiveTestView({
       try {
         const snapshot: SavedCompSession = {
           email: learnerEmail.trim().toLowerCase(),
+          examForm,
           savedAtIso: new Date().toISOString(),
           stage,
           inRestStop,
@@ -448,7 +488,7 @@ export function ComprehensiveTestView({
         testMode: 'comprehensive',
         tripleCheck,
         integrity: {
-          examForm: 'Comprehensive (308-item Pool)',
+          examForm: `${examForm} (108-item Comprehensive)`,
           tabSwitches: tabSwitchesRef.current,
           copyAttempts: 0,
           pasteAttempts: 0,
@@ -459,7 +499,7 @@ export function ComprehensiveTestView({
 
       onCompletePart1(result);
     },
-    [learnerEmail, questionBank, elapsedSeconds, onCompletePart1]
+    [learnerEmail, examForm, questionBank, elapsedSeconds, onCompletePart1]
   );
 
   const handleSubmitAnswer = () => {
@@ -516,14 +556,32 @@ export function ComprehensiveTestView({
       setCeilingConfirmed(true);
     }
 
-    // Adaptive tier steering (only when current passage batch finishes)
+    // Adaptive tier steering with Same-Level Same-Skill Double-Check on miss:
+    // - On 1st miss at currentTier: STAY at exact same tier & immediately double-check same skill/subSkill
+    // - On 2 consecutive misses at currentTier: confirm difficulty and step down 1 tier
+    // - On 2 consecutive correct at currentTier: step up 1 tier
     let nextTier = currentTier;
     if (remainingQueue.length === 0) {
-      const recent2 = stageAnswers.slice(-2);
-      if (recent2.length === 2 && recent2.every((a) => a.isCorrect)) {
-        nextTier = clampTier(tierIndex(currentTier) + 1);
-      } else if (recent2.length === 2 && recent2.every((a) => !a.isCorrect)) {
+      const recent2SameTier = stageAnswers.slice(-2);
+      const twoWrongSameTier =
+        recent2SameTier.length === 2 &&
+        recent2SameTier.every((a) => !a.isCorrect && a.tier === currentTier);
+      const twoRightSameTier =
+        recent2SameTier.length === 2 &&
+        recent2SameTier.every((a) => a.isCorrect && a.tier === currentTier);
+
+      if (!isCorrect && !twoWrongSameTier) {
+        // Double-check at exact same level & same subSkill before stepping down
+        nextTier = currentTier;
+        setDoubleCheckSubSkill(currentQuestion.subSkill);
+      } else if (twoWrongSameTier) {
         nextTier = clampTier(tierIndex(currentTier) - 1);
+        setDoubleCheckSubSkill(undefined);
+      } else if (twoRightSameTier) {
+        nextTier = clampTier(tierIndex(currentTier) + 1);
+        setDoubleCheckSubSkill(undefined);
+      } else {
+        setDoubleCheckSubSkill(undefined);
       }
       setCurrentTier(nextTier);
     }

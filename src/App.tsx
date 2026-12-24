@@ -618,6 +618,7 @@ export default function App() {
                 learnerName={candidate.learnerName}
                 learnerEmail={candidate.learnerEmail}
                 questionBank={questionBank}
+                assignedExamForm={candidate.assignedExamForm}
                 demoMode={demoMode}
                 onSaveAndPause={() => setLearnerStage('landing')}
                 onCompletePart1={handleCompletePart1}
@@ -689,6 +690,7 @@ export default function App() {
               <SpeakingTestView
                 learnerName={candidate.learnerName}
                 part1Result={part1Result}
+                examForm={candidate.assignedExamForm}
                 demoMode={demoMode}
                 onCompleteSpeaking={(responses, evaluation, audioSamples) =>
                   void handleCompleteSpeaking(responses, evaluation, audioSamples)

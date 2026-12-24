@@ -18,6 +18,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { DEFAULT_QUESTION_BANK } from '../data/questionBank';
+import { ALL_50_SPEAKING_TASKS, SPEAKING_FORM_PACKS } from '../data/speakingForms';
 import { EXAM_FORMS, inferFormIdFromQuestion } from '../engine/adaptiveEngine';
 import { CORE_TIER_ORDER, CoreTier, ExamFormId, ObjectiveSkill, QuestionItem } from '../types';
 
@@ -93,8 +94,12 @@ export function AdminQuestionBank({
   onExportJson,
   onImportJson,
 }: AdminQuestionBankProps) {
-  // Default to Form A so the user sees a clean 40-question set (Câu 1 → Câu 40) immediately
-  const [selectedForm, setSelectedForm] = useState<ExamFormId | 'COMPREHENSIVE' | 'ALL'>('Form A');
+  const [bankSection, setBankSection] = useState<'objective' | 'speaking'>('objective');
+  const [speakingForm, setSpeakingForm] = useState<ExamFormId | 'ALL'>('Form A');
+  const [expandedSpeakingIds, setExpandedSpeakingIds] = useState<Record<string, boolean>>({});
+
+  // Default to Form A so the user sees a clean 108-question set (Câu 1 → Câu 108) immediately
+  const [selectedForm, setSelectedForm] = useState<ExamFormId | 'ALL'>('Form A');
   const [selectedSkill, setSelectedSkill] = useState<ObjectiveSkill | 'ALL'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -109,12 +114,11 @@ export function AdminQuestionBank({
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
 
   const formCounts = useMemo(() => {
-    const counts: Record<string, number> = { ALL: questionBank.length, COMPREHENSIVE: 0 };
+    const counts: Record<string, number> = { ALL: questionBank.length };
     for (const f of EXAM_FORMS) counts[f] = 0;
     for (const q of questionBank) {
       const f = inferFormIdFromQuestion(q);
       if (f && counts[f] !== undefined) counts[f] += 1;
-      else if (q.id.startsWith('comp-')) counts.COMPREHENSIVE += 1;
     }
     return counts;
   }, [questionBank]);
@@ -125,9 +129,7 @@ export function AdminQuestionBank({
     return questionBank
       .filter((item) => {
         const form = inferFormIdFromQuestion(item);
-        if (selectedForm === 'COMPREHENSIVE') {
-          if (!item.id.startsWith('comp-')) return false;
-        } else if (selectedForm !== 'ALL' && form !== selectedForm) {
+        if (selectedForm !== 'ALL' && form !== selectedForm) {
           return false;
         }
         if (selectedSkill !== 'ALL' && item.skill !== selectedSkill) return false;
@@ -204,10 +206,202 @@ export function AdminQuestionBank({
     reader.readAsText(file);
   };
 
+  const visibleSpeakingTasks = useMemo(() => {
+    if (speakingForm === 'ALL') return ALL_50_SPEAKING_TASKS;
+    return SPEAKING_FORM_PACKS[speakingForm].tasks.map((t) => ({
+      ...t,
+      formId: speakingForm,
+    }));
+  }, [speakingForm]);
+
   return (
     <div className="space-y-4">
-      {/* Compact Sticky-Style Control Bar: Exam Form Tabs + Filters + Tools */}
-      <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+      {/* Top Section Switcher: Objective (5x108 = 540) vs Speaking (5x10 = 50) */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex p-1 bg-slate-200/70 rounded-lg text-xs">
+          <button
+            type="button"
+            onClick={() => setBankSection('objective')}
+            className={`px-4 py-1.5 rounded-md font-semibold transition-colors ${
+              bankSection === 'objective'
+                ? 'bg-white text-[#13294B] shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Objective · {questionBank.length} câu (5 bộ × 108)
+          </button>
+          <button
+            type="button"
+            onClick={() => setBankSection('speaking')}
+            className={`px-4 py-1.5 rounded-md font-semibold transition-colors ${
+              bankSection === 'speaking'
+                ? 'bg-white text-[#0E7C4B] shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Speaking riêng · {ALL_50_SPEAKING_TASKS.length} câu (5 bộ × 10)
+          </button>
+        </div>
+      </div>
+
+      {/* ==================== SPEAKING 5×10 BANK VIEWER ==================== */}
+      {bankSection === 'speaking' ? (
+        <div className="space-y-4">
+          <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {EXAM_FORMS.map((formId) => {
+                  const active = speakingForm === formId;
+                  return (
+                    <button
+                      key={formId}
+                      type="button"
+                      onClick={() => setSpeakingForm(formId)}
+                      className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 ${
+                        active
+                          ? 'bg-[#13294B] text-white shadow-xs'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      <span>{formId}</span>
+                      <span
+                        className={`font-mono-tabular text-[11px] px-1.5 rounded ${
+                          active ? 'bg-white/20 text-white' : 'bg-white text-slate-500'
+                        }`}
+                      >
+                        10
+                      </span>
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setSpeakingForm('ALL')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                    speakingForm === 'ALL'
+                      ? 'bg-[#0E7C4B] text-white font-semibold'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  Tất cả (50)
+                </button>
+              </div>
+              <span className="text-xs text-slate-500">
+                {speakingForm === 'ALL'
+                  ? '5 bộ Speaking độc lập · Từ dễ (Pre-A1) đến khó (C1)'
+                  : `${speakingForm}: ${SPEAKING_FORM_PACKS[speakingForm].themeLabel}`}
+              </span>
+            </div>
+          </section>
+
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-100">
+            {visibleSpeakingTasks.map((task, idx) => {
+              const expanded = Boolean(expandedSpeakingIds[task.id]);
+              return (
+                <div key={task.id} className="hover:bg-slate-50/50 transition-colors">
+                  <div
+                    onClick={() =>
+                      setExpandedSpeakingIds((prev) => ({ ...prev, [task.id]: !prev[task.id] }))
+                    }
+                    className="px-4 py-3.5 flex items-start justify-between gap-3 cursor-pointer"
+                  >
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      <span className="font-mono-tabular text-xs font-bold text-[#13294B] bg-slate-100 px-2 py-0.5 rounded shrink-0 mt-0.5 min-w-[54px] text-center">
+                        Câu {speakingForm === 'ALL' ? idx + 1 : task.itemNumber}
+                      </span>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          {speakingForm === 'ALL' && (
+                            <span className="font-mono-tabular font-bold text-[#13294B] bg-slate-100 px-2 py-0.5 rounded">
+                              {task.formId}
+                            </span>
+                          )}
+                          <span className="font-mono-tabular font-semibold px-2 py-0.5 rounded bg-[#E6F5EE] text-[#0E7C4B]">
+                            {task.diagnosticLevel}
+                          </span>
+                          <span className="font-medium text-slate-600">{task.partLabel}</span>
+                          <span className="text-slate-400">
+                            · Chuẩn bị {task.prepSeconds}s · Nói {task.responseSeconds}s
+                          </span>
+                        </div>
+                        <p className="text-sm font-medium text-slate-900 leading-snug whitespace-pre-line">
+                          {task.prompt}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="p-1 text-slate-400 hover:text-[#13294B] shrink-0"
+                    >
+                      {expanded ? (
+                        <ChevronDown className="w-4 h-4" />
+                      ) : (
+                        <ChevronRight className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+
+                  {expanded && (
+                    <div className="px-4 pb-4 pt-1 ml-0 sm:ml-[66px] space-y-3 text-xs">
+                      {task.audioScript && (
+                        <div className="p-3 bg-sky-50/50 border border-sky-200/70 rounded-lg space-y-1">
+                          <p className="font-semibold text-sky-900">
+                            {task.audioSpeakerLabel || 'Examiner Audio'} ({task.audioVoice || 'Kore'})
+                          </p>
+                          <p className="text-slate-700 leading-relaxed">“{task.audioScript}”</p>
+                        </div>
+                      )}
+                      {task.instructions && task.instructions.length > 0 && (
+                        <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
+                          <p className="font-semibold text-slate-800">Hướng dẫn cho thí sinh:</p>
+                          <ul className="list-disc pl-4 space-y-0.5 text-slate-600">
+                            {task.instructions.map((line, i) => (
+                              <li key={i}>{line}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {task.photoOptions && task.photoOptions.length > 0 && (
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                          {task.photoOptions.map((photo) => (
+                            <div
+                              key={photo.id}
+                              className="rounded-lg border border-slate-200 overflow-hidden bg-white"
+                            >
+                              <div className="aspect-[16/10] bg-slate-100 overflow-hidden">
+                                <img
+                                  src={photo.imageUrl}
+                                  alt={photo.alt}
+                                  className="w-full h-full object-cover"
+                                  loading="lazy"
+                                />
+                              </div>
+                              <p className="p-2 font-medium text-slate-800">{photo.title}</p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-lg space-y-1">
+                        <p className="text-slate-700">
+                          <strong className="text-slate-900">Tiêu chí đánh giá:</strong>{' '}
+                          {task.assessorFocus}
+                        </p>
+                        <p className="text-slate-600">
+                          <strong className="text-slate-900">Kỳ vọng đầu ra:</strong>{' '}
+                          {task.expectedEvidence}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </section>
+        </div>
+      ) : (
+        <>
+          {/* Compact Sticky-Style Control Bar: Exam Form Tabs + Filters + Tools */}
+          <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
         {/* Row 1: Exam Form Selector Tabs */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -237,30 +431,10 @@ export function AdminQuestionBank({
             })}
             <button
               type="button"
-              onClick={() => setSelectedForm('COMPREHENSIVE')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 ${
-                selectedForm === 'COMPREHENSIVE'
-                  ? 'bg-[#0E7C4B] text-white shadow-xs'
-                  : 'bg-[#E6F5EE] text-[#0E7C4B] hover:bg-[#d2efe1]'
-              }`}
-            >
-              <span>Kho Mở Rộng</span>
-              <span
-                className={`font-mono-tabular text-[11px] px-1.5 py-0.2 rounded ${
-                  selectedForm === 'COMPREHENSIVE'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-white text-[#0E7C4B]'
-                }`}
-              >
-                {formCounts.COMPREHENSIVE ?? 0}
-              </span>
-            </button>
-            <button
-              type="button"
               onClick={() => setSelectedForm('ALL')}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                 selectedForm === 'ALL'
-                  ? 'bg-[#13294B] text-white font-semibold'
+                  ? 'bg-[#0E7C4B] text-white font-semibold'
                   : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
               }`}
             >
@@ -495,9 +669,7 @@ export function AdminQuestionBank({
                     onClick={() =>
                       onTestTierBlock(
                         group.tier,
-                        selectedForm === 'ALL' || selectedForm === 'COMPREHENSIVE'
-                          ? undefined
-                          : selectedForm
+                        selectedForm === 'ALL' ? undefined : selectedForm
                       )
                     }
                     className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-[#13294B] bg-white border border-slate-300 rounded-md hover:border-[#13294B] hover:bg-[#13294B] hover:text-white transition-colors"
@@ -505,9 +677,7 @@ export function AdminQuestionBank({
                     <Play className="w-3 h-3" />
                     <span>
                       Test nhóm {group.tier}
-                      {selectedForm !== 'ALL' && selectedForm !== 'COMPREHENSIVE'
-                        ? ` (${selectedForm})`
-                        : ''}
+                      {selectedForm !== 'ALL' ? ` (${selectedForm})` : ''}
                     </span>
                   </button>
                 </div>
@@ -737,6 +907,8 @@ export function AdminQuestionBank({
             );
           })}
         </div>
+      )}
+        </>
       )}
     </div>
   );

@@ -15,6 +15,8 @@ import {
   Volume2,
 } from 'lucide-react';
 import { buildIntegratedSpeakingPlan } from '../data/speakingTasks';
+import { SPEAKING_FORM_PACKS } from '../data/speakingForms';
+import { EXAM_FORMS, pickRandomExamForm } from '../engine/adaptiveEngine';
 import { useSpeechAudio, useVoiceRecorder } from '../hooks/useSpeechAudio';
 import {
   evaluateSpeakingAssessment,
@@ -22,6 +24,7 @@ import {
 } from '../services/apiService';
 import {
   CEFR_BAND_ORDER,
+  ExamFormId,
   Part1Result,
   SpeakingAudioSample,
   SpeakingEvaluationResult,
@@ -34,6 +37,7 @@ import {
 interface SpeakingTestViewProps {
   learnerName: string;
   part1Result: Part1Result;
+  examForm?: ExamFormId;
   demoMode: boolean;
   previewMode?: boolean;
   startPart?: SpeakingPartNumber;
@@ -48,9 +52,15 @@ interface SpeakingTestViewProps {
 
 type TaskPhase = 'briefing' | 'prep' | 'recording' | 'review';
 
+function inferExamFormFromPart1(part1: Part1Result): ExamFormId | undefined {
+  const raw = part1.integrity?.examForm || '';
+  return EXAM_FORMS.find((f) => raw.startsWith(f));
+}
+
 export function SpeakingTestView({
   learnerName,
   part1Result,
+  examForm,
   demoMode,
   previewMode = false,
   startPart,
@@ -59,15 +69,24 @@ export function SpeakingTestView({
   onCompleteSpeaking,
 }: SpeakingTestViewProps) {
   const [tasks, setTasks] = useState<SpeakingTaskItem[]>(() => {
-    const plan = buildIntegratedSpeakingPlan(
-      part1Result.part1Band,
-      photoSetChoice,
-      part1Result.testMode ?? 'standard'
-    );
-    if (startPart) {
-      return plan.filter((t) => t.part >= startPart);
+    if (previewMode && (startPart || photoSetChoice)) {
+      const plan = buildIntegratedSpeakingPlan(
+        part1Result.part1Band,
+        photoSetChoice,
+        part1Result.testMode ?? 'standard'
+      );
+      return startPart ? plan.filter((t) => t.part >= startPart) : plan;
     }
-    return plan;
+
+    // Use the dedicated 10-question Speaking Form (Form A–E, Pre-A1 → C1, diverse task types)
+    const resolvedForm: ExamFormId =
+      examForm ?? inferExamFormFromPart1(part1Result) ?? pickRandomExamForm();
+    const tenTasks = SPEAKING_FORM_PACKS[resolvedForm].tasks;
+
+    if (part1Result.testMode === 'comprehensive') {
+      return tenTasks;
+    }
+    return [tenTasks[0], tenTasks[1], tenTasks[3], tenTasks[4], tenTasks[6], tenTasks[7]];
   });
   const [taskIdx, setTaskIdx] = useState(0);
   const [phase, setPhase] = useState<TaskPhase>('briefing');

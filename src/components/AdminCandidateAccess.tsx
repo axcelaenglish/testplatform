@@ -725,31 +725,26 @@ export function AdminCandidateAccess({
 
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Chọn bộ đề (Exam Form)
+                    Chọn bộ đề (5 bộ × 108 câu)
                   </label>
                   <select
-                    value={testModeChoice === 'comprehensive' ? 'AUTO' : examFormChoice}
-                    disabled={testModeChoice === 'comprehensive'}
+                    value={examFormChoice}
                     onChange={(e) => setExamFormChoice(e.target.value as CandidateExamFormChoice)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white disabled:bg-slate-100 disabled:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#13294B]/20 focus:border-[#13294B]"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#13294B]/20 focus:border-[#13294B]"
                   >
-                    <option value="AUTO">
-                      {testModeChoice === 'comprehensive'
-                        ? 'Kho Toàn Diện (308 câu · Khóa 3 lớp)'
-                        : 'Tự động ngẫu nhiên (Form A–E)'}
-                    </option>
+                    <option value="AUTO">Tự động ngẫu nhiên (Form A–E)</option>
                     {EXAM_FORMS.map((f) => (
                       <option key={f} value={f}>
-                        Chỉ định cố định: {f}
+                        Chỉ định cố định: {f} (108 câu)
                       </option>
                     ))}
                   </select>
                 </div>
               </div>
               <p className="text-[11px] text-slate-500">
-                {testModeChoice === 'comprehensive'
-                  ? 'Bản Toàn Diện gồm 4 chặng (Use of Language → Reading → Listening → Speaking), có Trạm dừng nghỉ, Lưu làm tiếp trong ngày và Biểu đồ Radar 4 kỹ năng.'
-                  : 'Mặc định để Tự động (Auto) để tự trộn 5 bộ đề A–E chống lộ đề. Chỉ chọn cố định khi học viên thi lại.'}
+                Mỗi bộ đề (Form A–E) gồm đủ <strong>108 câu độc lập từ Pre-A1 đến C1</strong> (6 câu
+                mỗi kỹ năng/bậc) để double-check cùng trình độ khi làm sai mà không trùng đề giữa các
+                thí sinh.
               </p>
 
               <button
@@ -810,14 +805,11 @@ export function AdminCandidateAccess({
                     Bộ đề cho nhóm này
                   </label>
                   <select
-                    value={bulkTestMode === 'comprehensive' ? 'AUTO' : bulkForm}
-                    disabled={bulkTestMode === 'comprehensive'}
+                    value={bulkForm}
                     onChange={(e) => setBulkForm(e.target.value as CandidateExamFormChoice)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white disabled:bg-slate-100 focus:outline-none focus:border-[#13294B]"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#13294B]"
                   >
-                    <option value="AUTO">
-                      {bulkTestMode === 'comprehensive' ? 'Kho 308 câu' : 'Auto (A–E)'}
-                    </option>
+                    <option value="AUTO">Auto (Form A–E)</option>
                     {EXAM_FORMS.map((f) => (
                       <option key={f} value={f}>
                         Cố định: {f}
