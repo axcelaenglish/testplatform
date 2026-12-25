@@ -196,7 +196,8 @@ export default function App() {
     if (profile.testScope === 'part2_only') {
       setPart1Result({
         ...createSyntheticPart1Result('B1'),
-        stopReason: 'Speaking-only assessment (Part 2 Only).',
+        testMode: 'comprehensive',
+        stopReason: 'Speaking-only assessment (Part 2 Only — 10 tasks).',
       });
       setLearnerStage('part2');
       return;
@@ -841,15 +842,6 @@ export default function App() {
             </span>
             <div className="flex items-center gap-4">
               <span>CEFR Pre-A1 – C1</span>
-              {!examInProgress && !isAdminMode && (
-                <button
-                  type="button"
-                  onClick={() => navigateToView('admin')}
-                  className="text-slate-400 hover:text-[#13294B] transition-colors"
-                >
-                  Admin
-                </button>
-              )}
             </div>
           </div>
         </footer>

@@ -266,6 +266,120 @@ interface SpeechRecognitionInstance {
   stop: () => void;
 }
 
+export type MicErrorCode =
+  | 'permission_denied'
+  | 'no_device'
+  | 'device_busy'
+  | 'unsupported'
+  | 'unknown';
+
+const PREFERRED_MIC_KEY = 'axcela_preferred_mic_device_id';
+
+export function getPreferredMicDeviceId(): string {
+  try {
+    return localStorage.getItem(PREFERRED_MIC_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setPreferredMicDeviceId(deviceId: string): void {
+  try {
+    if (deviceId) {
+      localStorage.setItem(PREFERRED_MIC_KEY, deviceId);
+    } else {
+      localStorage.removeItem(PREFERRED_MIC_KEY);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+export function classifyMicError(err: unknown): { code: MicErrorCode; messageVi: string } {
+  const name = err instanceof Error ? err.name : '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+    return {
+      code: 'permission_denied',
+      messageVi:
+        'Trình duyệt đang chặn quyền Micro. Hãy bấm biểu tượng ổ khóa (hoặc Micro) trên thanh địa chỉ, chọn "Cho phép" (Allow) rồi thử lại.',
+    };
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return {
+      code: 'no_device',
+      messageVi:
+        'Không tìm thấy thiết bị Micro nào. Hãy kiểm tra lại tai nghe (cắm chặt giắc hoặc kết nối lại Bluetooth) rồi thử lại.',
+    };
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') {
+    return {
+      code: 'device_busy',
+      messageVi:
+        'Micro đang bị ứng dụng khác (Zalo, Zoom, Teams, Meet...) sử dụng hoặc kết nối tai nghe Bluetooth bị gián đoạn. Hãy đóng ứng dụng khác rồi thử lại.',
+    };
+  }
+  return {
+    code: 'unknown',
+    messageVi:
+      'Không thể mở Micro trên thiết bị này. Hãy thử chuyển sang mic mặc định của máy hoặc tải lại trang.',
+  };
+}
+
+export function pickSupportedRecorderMime(): string {
+  if (typeof MediaRecorder === 'undefined') return '';
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4;codecs=mp4a.40.2',
+    'audio/mp4',
+    'audio/aac',
+    'audio/ogg;codecs=opus',
+  ];
+  for (const mime of candidates) {
+    try {
+      if (MediaRecorder.isTypeSupported(mime)) return mime;
+    } catch {
+      // Ignore
+    }
+  }
+  return '';
+}
+
+export async function openSafeAudioStream(preferredDeviceId?: string): Promise<MediaStream> {
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+    const err = new Error('Browser does not support microphone capture.');
+    err.name = 'UnsupportedError';
+    throw err;
+  }
+
+  const deviceId = preferredDeviceId ?? getPreferredMicDeviceId();
+  const baseAudio: MediaTrackConstraints = {
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+  };
+
+  if (deviceId) {
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: { ...baseAudio, deviceId: { ideal: deviceId } },
+      });
+    } catch {
+      // Fall back to default mic if preferred Bluetooth/wired headset was unplugged
+    }
+  }
+
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: baseAudio });
+  } catch (err) {
+    const name = err instanceof Error ? err.name : '';
+    if (name === 'OverconstrainedError' || name === 'TypeError') {
+      return await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
+    throw err;
+  }
+}
+
 export interface RecordedAudioClip {
   base64: string;
   mimeType: string;
@@ -278,9 +392,13 @@ export interface VoiceRecorderState {
   elapsedSeconds: number;
   recognitionSupported: boolean;
   micError: string | null;
+  micErrorCode: MicErrorCode | null;
+  clearMicError: () => void;
+  audioLevel: number; // 0-100 live mic input level
+  peakAudioLevel: number; // 0-100 peak level observed during current recording
   audioBase64: string | null;
   audioMimeType: string | null;
-  startRecording: () => Promise<void>;
+  startRecording: () => Promise<boolean>;
   stopRecording: () => Promise<RecordedAudioClip | null>;
   resetRecorder: () => void;
 }
@@ -300,7 +418,8 @@ function blobToBase64(blob: Blob): Promise<string> {
 
 /**
  * Captures compact MediaRecorder audio (base64 for real Gemini multimodal pronunciation grading)
- * alongside live Web Speech Recognition transcription, awaiting encoding cleanly on stop.
+ * alongside live Web Speech Recognition transcription and a live Web Audio level meter,
+ * compatible with desktop speakers, wired headsets, Bluetooth earbuds, iOS Safari & Android Chrome.
  */
 export function useVoiceRecorder(maxSeconds: number, onAutoStop?: () => void): VoiceRecorderState {
   const SpeechRecognitionCtor =
@@ -315,6 +434,9 @@ export function useVoiceRecorder(maxSeconds: number, onAutoStop?: () => void): V
   const [transcript, setTranscript] = useState('');
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [micError, setMicError] = useState<string | null>(null);
+  const [micErrorCode, setMicErrorCode] = useState<MicErrorCode | null>(null);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [peakAudioLevel, setPeakAudioLevel] = useState(0);
   const [audioBase64, setAudioBase64] = useState<string | null>(null);
   const [audioMimeType, setAudioMimeType] = useState<string | null>(null);
 
@@ -322,6 +444,8 @@ export function useVoiceRecorder(maxSeconds: number, onAutoStop?: () => void): V
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const meterTimerRef = useRef<number | null>(null);
   const timerRef = useRef<number | null>(null);
   const finalTranscriptRef = useRef<string>('');
   const latestAudioRef = useRef<RecordedAudioClip | null>(null);
@@ -330,11 +454,24 @@ export function useVoiceRecorder(maxSeconds: number, onAutoStop?: () => void): V
   const onAutoStopRef = useRef(onAutoStop);
   onAutoStopRef.current = onAutoStop;
 
+  const stopMeter = useCallback(() => {
+    if (meterTimerRef.current !== null) {
+      window.clearInterval(meterTimerRef.current);
+      meterTimerRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    setAudioLevel(0);
+  }, []);
+
   const stopStreamsOnly = useCallback((): Promise<RecordedAudioClip | null> => {
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    stopMeter();
     if (recognitionRef.current) {
       try {
         recognitionRef.current.onend = null;
@@ -354,7 +491,7 @@ export function useVoiceRecorder(maxSeconds: number, onAutoStop?: () => void): V
         const timeoutId = window.setTimeout(() => {
           resolveStopRef.current = null;
           resolve(latestAudioRef.current);
-        }, 700);
+        }, 900);
         resolveStopRef.current = (clip) => {
           window.clearTimeout(timeoutId);
           resolveStopRef.current = null;
@@ -378,13 +515,18 @@ export function useVoiceRecorder(maxSeconds: number, onAutoStop?: () => void): V
       streamRef.current = null;
     }
     return stopPromise;
-  }, []);
+  }, [stopMeter]);
 
   const stopRecording = useCallback(async (): Promise<RecordedAudioClip | null> => {
     setIsRecording(false);
     const clip = await stopStreamsOnly();
     return clip ?? latestAudioRef.current;
   }, [stopStreamsOnly]);
+
+  const clearMicError = useCallback(() => {
+    setMicError(null);
+    setMicErrorCode(null);
+  }, []);
 
   const resetRecorder = useCallback(() => {
     void stopStreamsOnly();
@@ -393,6 +535,9 @@ export function useVoiceRecorder(maxSeconds: number, onAutoStop?: () => void): V
     finalTranscriptRef.current = '';
     setElapsedSeconds(0);
     setMicError(null);
+    setMicErrorCode(null);
+    setAudioLevel(0);
+    setPeakAudioLevel(0);
     setAudioBase64(null);
     setAudioMimeType(null);
     latestAudioRef.current = null;
@@ -406,70 +551,108 @@ export function useVoiceRecorder(maxSeconds: number, onAutoStop?: () => void): V
     };
   }, [stopStreamsOnly]);
 
-  const startRecording = useCallback(async () => {
+  const startRecording = useCallback(async (): Promise<boolean> => {
     setMicError(null);
+    setMicErrorCode(null);
+    setPeakAudioLevel(0);
     void stopStreamsOnly();
     audioChunksRef.current = [];
     latestAudioRef.current = null;
     pendingStopPromiseRef.current = null;
     finalTranscriptRef.current = transcript.trim() ? `${transcript.trim()} ` : '';
 
-    try {
-      if (navigator.mediaDevices?.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        streamRef.current = stream;
-        if (typeof MediaRecorder !== 'undefined') {
-          const preferredMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-            ? 'audio/webm;codecs=opus'
-            : MediaRecorder.isTypeSupported('audio/webm')
-            ? 'audio/webm'
-            : '';
-
-          const recorder = preferredMime
-            ? new MediaRecorder(stream, {
-                mimeType: preferredMime,
-                audioBitsPerSecond: 16000,
-              })
-            : new MediaRecorder(stream);
-
-          recorder.ondataavailable = (ev) => {
-            if (ev.data && ev.data.size > 0) {
-              audioChunksRef.current.push(ev.data);
-            }
-          };
-
-          recorder.onstop = () => {
-            const chunks = audioChunksRef.current;
-            if (chunks.length > 0) {
-              const mime = recorder.mimeType || 'audio/webm';
-              const blob = new Blob(chunks, { type: mime });
-              if (blob.size <= 500_000) {
-                void blobToBase64(blob)
-                  .then((b64) => {
-                    const clip = { base64: b64, mimeType: mime };
-                    latestAudioRef.current = clip;
-                    setAudioBase64(b64);
-                    setAudioMimeType(mime);
-                    resolveStopRef.current?.(clip);
-                  })
-                  .catch(() => {
-                    resolveStopRef.current?.(null);
-                  });
-                return;
-              }
-            }
-            resolveStopRef.current?.(null);
-          };
-
-          recorder.start(500);
-          mediaRecorderRef.current = recorder;
-        }
-      }
-    } catch {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setMicErrorCode('unsupported');
       setMicError(
-        'Microphone access was blocked or unavailable. You can still type your spoken response below.'
+        'Trình duyệt hiện tại không hỗ trợ thu âm Micro (hoặc trang chưa chạy HTTPS). Hãy mở bằng Chrome, Edge hoặc Safari mới nhất.'
       );
-      return;
+      return false;
+    }
+
+    try {
+      const stream = await openSafeAudioStream();
+      streamRef.current = stream;
+
+      // Live Web Audio VU meter (works on speakers, wired, Bluetooth & mobile)
+      try {
+        const AudioCtxCtor =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtxCtor) {
+          const ctx = new AudioCtxCtor();
+          if (ctx.state === 'suspended') {
+            void ctx.resume().catch(() => {});
+          }
+          const source = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 256;
+          source.connect(analyser);
+          audioCtxRef.current = ctx;
+
+          const dataArr = new Uint8Array(analyser.frequencyBinCount);
+          meterTimerRef.current = window.setInterval(() => {
+            analyser.getByteTimeDomainData(dataArr);
+            let sumSq = 0;
+            for (let i = 0; i < dataArr.length; i++) {
+              const norm = (dataArr[i] - 128) / 128;
+              sumSq += norm * norm;
+            }
+            const rms = Math.sqrt(sumSq / dataArr.length);
+            const pct = Math.min(100, Math.round(rms * 320));
+            setAudioLevel(pct);
+            setPeakAudioLevel((prev) => (pct > prev ? pct : prev));
+          }, 80);
+        }
+      } catch {
+        // Non-blocking if AudioContext unavailable
+      }
+
+      if (typeof MediaRecorder !== 'undefined') {
+        const preferredMime = pickSupportedRecorderMime();
+        const recorder = preferredMime
+          ? new MediaRecorder(stream, {
+              mimeType: preferredMime,
+              audioBitsPerSecond: 24000,
+            })
+          : new MediaRecorder(stream);
+
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) {
+            audioChunksRef.current.push(ev.data);
+          }
+        };
+
+        recorder.onstop = () => {
+          const chunks = audioChunksRef.current;
+          if (chunks.length > 0) {
+            const mime = recorder.mimeType || preferredMime || 'audio/webm';
+            const blob = new Blob(chunks, { type: mime });
+            if (blob.size <= 700_000) {
+              void blobToBase64(blob)
+                .then((b64) => {
+                  const clip = { base64: b64, mimeType: mime };
+                  latestAudioRef.current = clip;
+                  setAudioBase64(b64);
+                  setAudioMimeType(mime);
+                  resolveStopRef.current?.(clip);
+                })
+                .catch(() => {
+                  resolveStopRef.current?.(null);
+                });
+              return;
+            }
+          }
+          resolveStopRef.current?.(null);
+        };
+
+        recorder.start(500);
+        mediaRecorderRef.current = recorder;
+      }
+    } catch (err) {
+      const classified = classifyMicError(err);
+      setMicErrorCode(classified.code);
+      setMicError(classified.messageVi);
+      return false;
     }
 
     if (SpeechRecognitionCtor) {
@@ -496,21 +679,18 @@ export function useVoiceRecorder(maxSeconds: number, onAutoStop?: () => void): V
 
         recognition.onerror = (ev) => {
           if (ev.error === 'not-allowed') {
-            setMicError('Microphone permission denied. Please allow mic access or type below.');
+            setMicErrorCode('permission_denied');
+            setMicError(
+              'Trình duyệt đang chặn quyền Micro. Hãy bấm biểu tượng ổ khóa trên thanh địa chỉ và chọn Cho phép.'
+            );
           }
         };
 
         recognition.start();
         recognitionRef.current = recognition;
       } catch {
-        setMicError(
-          'Live browser transcription is unavailable. Your voice is still being recorded for AI evaluation.'
-        );
+        // Voice is still being recorded via MediaRecorder for AI audio grading
       }
-    } else {
-      setMicError(
-        'Your voice is being recorded directly for AI evaluation. You may also type key points below.'
-      );
     }
 
     setIsRecording(true);
@@ -524,6 +704,7 @@ export function useVoiceRecorder(maxSeconds: number, onAutoStop?: () => void): V
         onAutoStopRef.current?.();
       }
     }, 250);
+    return true;
   }, [SpeechRecognitionCtor, maxSeconds, stopRecording, stopStreamsOnly, transcript]);
 
   return {
@@ -533,6 +714,10 @@ export function useVoiceRecorder(maxSeconds: number, onAutoStop?: () => void): V
     elapsedSeconds,
     recognitionSupported: Boolean(SpeechRecognitionCtor),
     micError,
+    micErrorCode,
+    clearMicError,
+    audioLevel,
+    peakAudioLevel,
     audioBase64,
     audioMimeType,
     startRecording,

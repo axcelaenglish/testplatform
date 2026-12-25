@@ -697,10 +697,18 @@ export function ObjectiveTestView({
 
             <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
               <div
-                className="h-full bg-[#2563EB] transition-all duration-150"
+                className="h-full bg-[#0E7C4B] transition-all duration-150"
                 style={{ width: `${audio.progress}%` }}
               />
             </div>
+
+            {audio.error && (
+              <div className="mt-3 p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800 leading-relaxed">
+                <strong>Không phát được âm thanh:</strong> {audio.error} Hãy kiểm tra âm lượng, tắt
+                chế độ Im lặng (nếu dùng điện thoại) hoặc kết nối lại tai nghe Bluetooth rồi bấm
+                nghe lại.
+              </div>
+            )}
           </div>
         )}
 

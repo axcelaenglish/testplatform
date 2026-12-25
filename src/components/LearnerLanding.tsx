@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
-import { Loader2, Pause, Volume2 } from 'lucide-react';
+import { CheckCircle2, Headphones, Mic } from 'lucide-react';
 import axcelaLogo from '../assets/axcela-logo.png';
-import { useSpeechAudio } from '../hooks/useSpeechAudio';
 import { verifyCandidatePin } from '../services/storageService';
 import { ExamFormId, TestMode, TestScope } from '../types';
+import { AudioMicCheckModal, HardwareCheckStatus } from './AudioMicCheckModal';
 import { getSavedComprehensiveSession } from './ComprehensiveTestView';
 
 interface LearnerLandingProps {
@@ -43,6 +43,11 @@ export function LearnerLanding({
   const [organization, setOrganization] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState('');
+  const [hwModalOpen, setHwModalOpen] = useState(false);
+  const [hwStatus, setHwStatus] = useState<HardwareCheckStatus>({
+    speakerOk: false,
+    micOk: false,
+  });
 
   const savedSession = learnerEmail.trim()
     ? getSavedComprehensiveSession(learnerEmail.trim())
@@ -68,18 +73,6 @@ export function LearnerLanding({
       setCheckInMode('pin');
     }
   }, [requirePin]);
-
-  const soundCheck = useSpeechAudio(
-    'Hello, and welcome to the Axcela English Placement Test. If you can hear this voice clearly, your speakers are ready to begin.',
-    {
-      voice: 'Kore',
-      style: 'Warm, natural, clear international English exam narrator',
-      rate: 1.0,
-      maxPlays: 5,
-      resetKey: 'sound-check',
-      useBrowserOnly: demoMode,
-    }
-  );
 
   useEffect(() => {
     if (user) {
@@ -107,7 +100,6 @@ export function LearnerLanding({
           );
           return;
         }
-        soundCheck.stop();
         const resolvedName =
           learnerName.trim() || result.invite.fullName.trim() || learnerEmail.split('@')[0];
         onStartExam({
@@ -132,7 +124,6 @@ export function LearnerLanding({
       setError('Vui lòng nhập họ tên và địa chỉ email để bắt đầu.');
       return;
     }
-    soundCheck.stop();
     onStartExam({
       learnerName: learnerName.trim(),
       learnerEmail: learnerEmail.trim(),
@@ -143,12 +134,12 @@ export function LearnerLanding({
   };
 
   return (
-    <main className="max-w-[1160px] mx-auto px-6 py-10 lg:py-12">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
-        {/* Left Column: Clean, Authoritative Exam Brief */}
-        <section className="lg:col-span-7 flex flex-col justify-between bg-white border border-slate-200 rounded-xl p-8 lg:p-10">
+    <main className="max-w-[1120px] mx-auto px-6 py-8 lg:py-10">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+        {/* Left Column: Clean, Distraction-Free Exam Brief */}
+        <section className="lg:col-span-7 flex flex-col justify-between bg-white border border-slate-200 rounded-xl p-7 lg:p-9">
           <div>
-            <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+            <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
               <img
                 src={axcelaLogo}
                 alt="Axcela — Confidence for Life"
@@ -159,119 +150,129 @@ export function LearnerLanding({
               </span>
             </div>
 
-            <p className="text-xs font-medium text-slate-500 mb-2">
-              Tiếng Anh giao tiếp &amp; công sở cho người đi làm · Chuẩn Cambridge &amp; Oxford
-            </p>
-
-            <h1 className="text-3xl lg:text-[34px] font-bold tracking-tight text-[#13294B] leading-tight mb-4">
+            <h1 className="text-2xl lg:text-3xl font-bold tracking-tight text-[#13294B] leading-tight mb-3">
               Axcela English Placement Test
             </h1>
 
-            <p className="text-[15px] text-slate-600 leading-relaxed max-w-2xl mb-8">
-              Bài kiểm tra đầu vào thích ứng giúp xác định chính xác trình độ Tiếng Anh hiện tại của
-              bạn trên thang CEFR từ Pre-A1 đến C1 qua đầy đủ 4 kỹ năng: Nghe, Đọc, Ngữ pháp &amp;
-              Từ vựng, và Nói.
+            <p className="text-sm text-slate-600 leading-relaxed max-w-2xl mb-6">
+              Bài đánh giá trình độ Tiếng Anh chuẩn quốc tế giúp xác định chính xác năng lực hiện
+              tại của bạn (Pre-A1 đến C1) để xếp lớp phù hợp nhất.
             </p>
 
             {/* Structure Overview */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-6 border-t border-slate-100">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-5 border-t border-slate-100">
               <div className="p-4 rounded-lg bg-slate-50 border border-slate-200/80">
-                <p className="text-xs font-semibold uppercase tracking-wide text-[#0E7C4B] mb-1">
-                  Phần 1
-                </p>
-                <p className="text-sm font-semibold text-[#13294B] mb-1.5">
+                <p className="text-xs font-semibold text-[#0E7C4B] mb-1">Phần 1</p>
+                <p className="text-sm font-semibold text-[#13294B] mb-1">
                   Nghe, Đọc &amp; Ngữ pháp – Từ vựng
                 </p>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Độ khó tự động điều chỉnh theo câu trả lời thực tế. Mỗi đoạn âm thanh được nghe tối
-                  đa 2 lần.
+                  Độ khó tự động điều chỉnh theo câu trả lời. Mỗi đoạn âm thanh được nghe tối đa 2
+                  lần.
                 </p>
               </div>
 
               <div className="p-4 rounded-lg bg-slate-50 border border-slate-200/80">
-                <p className="text-xs font-semibold uppercase tracking-wide text-[#0E7C4B] mb-1">
-                  Phần 2
-                </p>
-                <p className="text-sm font-semibold text-[#13294B] mb-1.5">
+                <p className="text-xs font-semibold text-[#0E7C4B] mb-1">Phần 2</p>
+                <p className="text-sm font-semibold text-[#13294B] mb-1">
                   Đánh giá Kỹ năng Nói (Speaking)
                 </p>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Phỏng vấn ngắn, tin nhắn thoại công sở, trình bày theo hình ảnh và trao đổi mở
-                  rộng theo trình độ.
+                  Trả lời phỏng vấn ngắn, tin nhắn thoại, mô tả ảnh và trao đổi mở rộng theo trình
+                  độ.
                 </p>
               </div>
             </div>
 
             {/* Exam Notes */}
-            <div className="mt-6 pt-5 border-t border-slate-100 text-xs text-slate-600 space-y-1.5">
-              <p className="font-semibold text-[#13294B]">Lưu ý trước khi bắt đầu:</p>
+            <div className="mt-5 pt-4 border-t border-slate-100 text-xs text-slate-600 space-y-1.5">
+              <p className="font-semibold text-[#13294B]">Lưu ý nhanh trước khi làm bài:</p>
               <ul className="list-disc pl-4 space-y-1 leading-relaxed">
-                <li>Sử dụng máy tính/laptop với trình duyệt Chrome hoặc Microsoft Edge.</li>
-                <li>Chuẩn bị tai nghe/loa và micro hoạt động tốt ở không gian yên tĩnh.</li>
+                <li>Dùng Chrome, Edge hoặc Safari ở nơi yên tĩnh (hỗ trợ máy tính &amp; điện thoại).</li>
+                <li>Nên bấm <strong>Kiểm tra Loa &amp; Micro</strong> ở cột bên phải trước khi vào thi.</li>
                 <li>Hạn chế chuyển tab trình duyệt trong quá trình làm bài.</li>
               </ul>
             </div>
           </div>
 
           {/* Bottom Metric Strip */}
-          <div className="grid grid-cols-3 gap-6 pt-7 mt-7 border-t border-slate-100">
+          <div className="grid grid-cols-3 gap-5 pt-6 mt-6 border-t border-slate-100">
             <div>
-              <p className="font-mono-tabular text-xl font-bold text-[#13294B]">25–60 phút</p>
-              <p className="text-xs text-slate-500 mt-0.5">Tùy chế độ bài thi</p>
+              <p className="font-mono-tabular text-lg font-bold text-[#13294B]">15–60 phút</p>
+              <p className="text-xs text-slate-500 mt-0.5">Tùy phần thi được giao</p>
             </div>
             <div>
-              <p className="font-mono-tabular text-xl font-bold text-[#13294B]">4 kỹ năng</p>
+              <p className="font-mono-tabular text-lg font-bold text-[#13294B]">4 kỹ năng</p>
               <p className="text-xs text-slate-500 mt-0.5">Nghe · Đọc · Ngữ pháp · Nói</p>
             </div>
             <div>
-              <p className="font-mono-tabular text-xl font-bold text-[#0E7C4B]">
+              <p className="font-mono-tabular text-lg font-bold text-[#0E7C4B]">
                 {isAdminMode ? `${questionCount} câu` : 'Pre-A1 – C1'}
               </p>
               <p className="text-xs text-slate-500 mt-0.5">
-                {isAdminMode ? 'Ngân hàng chuẩn CEFR' : 'Thang đo quốc tế'}
+                {isAdminMode ? 'Ngân hàng chuẩn CEFR' : 'Thang chuẩn CEFR'}
               </p>
             </div>
           </div>
         </section>
 
         {/* Right Column: Candidate Check-In */}
-        <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-8 flex flex-col justify-between">
+        <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-7 flex flex-col justify-between">
           <div>
             <h2 className="text-xl font-bold text-[#13294B] mb-1">Đăng nhập làm bài</h2>
             <p className="text-xs text-slate-500 mb-5">
-              Kiểm tra âm thanh và nhập Email + Mã PIN 6 số do Axcela gửi.
+              Kiểm tra Loa &amp; Micro, sau đó nhập Email + Mã PIN 6 số do Axcela gửi.
             </p>
 
-            {/* Quick Speaker Check */}
-            <div className="mb-5 p-3.5 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-[#13294B]">Kiểm tra Loa / Tai nghe</p>
-                <p className="text-xs text-slate-500 truncate">
-                  Nghe thử giọng đọc trước khi vào bài thi
-                </p>
+            {/* Unified Audio & Mic Hardware Check Card */}
+            <div className="mb-5 p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#13294B]">
+                    Kiểm tra Loa &amp; Micro (Bắt buộc với phần Nghe / Nói)
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Hỗ trợ loa ngoài, điện thoại, tai nghe Bluetooth &amp; có dây
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setHwModalOpen(true)}
+                  className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0E7C4B] rounded-lg hover:bg-[#0A663D] transition-colors whitespace-nowrap shrink-0"
+                >
+                  {hwStatus.speakerOk && hwStatus.micOk ? 'Kiểm tra lại' : 'Kiểm tra ngay'}
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={soundCheck.play}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#13294B] bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-              >
-                {soundCheck.isLoading ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Đang tải...</span>
-                  </>
-                ) : soundCheck.isPlaying ? (
-                  <>
-                    <Pause className="w-3.5 h-3.5 text-[#0E7C4B]" />
-                    <span>Dừng</span>
-                  </>
-                ) : (
-                  <>
-                    <Volume2 className="w-3.5 h-3.5 text-[#0E7C4B]" />
-                    <span>Nghe thử</span>
-                  </>
-                )}
-              </button>
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium ${
+                    hwStatus.speakerOk
+                      ? 'bg-[#ECFDF5] text-[#0A663D]'
+                      : 'bg-white border border-slate-200 text-slate-600'
+                  }`}
+                >
+                  {hwStatus.speakerOk ? (
+                    <CheckCircle2 className="w-3 h-3 text-[#0E7C4B]" />
+                  ) : (
+                    <Headphones className="w-3 h-3 text-slate-400" />
+                  )}
+                  <span>{hwStatus.speakerOk ? 'Loa / Tai nghe: OK' : 'Loa: Chưa thử'}</span>
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium ${
+                    hwStatus.micOk
+                      ? 'bg-[#ECFDF5] text-[#0A663D]'
+                      : 'bg-white border border-slate-200 text-slate-600'
+                  }`}
+                >
+                  {hwStatus.micOk ? (
+                    <CheckCircle2 className="w-3 h-3 text-[#0E7C4B]" />
+                  ) : (
+                    <Mic className="w-3 h-3 text-slate-400" />
+                  )}
+                  <span>{hwStatus.micOk ? 'Micro thu âm: OK' : 'Micro: Chưa thử'}</span>
+                </span>
+              </div>
             </div>
 
             {/* Mode Switcher (Hidden if Admin enforces PIN-only) */}
@@ -490,6 +491,16 @@ export function LearnerLanding({
           )}
         </section>
       </div>
+
+      <AudioMicCheckModal
+        open={hwModalOpen}
+        demoMode={demoMode}
+        initialStatus={hwStatus}
+        onClose={(status) => {
+          setHwStatus(status);
+          setHwModalOpen(false);
+        }}
+      />
     </main>
   );
 }

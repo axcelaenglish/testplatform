@@ -194,6 +194,10 @@ function buildTenTaskForm(spec: RawTenSpec): SpeakingFormPack {
       diagnosticLevel: 'A2 → A2+',
       assessed: true,
       prompt: spec.q4PicturePrompt,
+      audioScript: spec.q4PicturePrompt,
+      audioVoice: spec.voice1,
+      audioStyle: 'Clear, natural Cambridge-style speaking examiner giving a picture task',
+      audioSpeakerLabel: 'Examiner Audio',
       instructions: [
         'Mô tả những gì bạn nhìn thấy trong bức ảnh (ai, ở đâu, đang làm gì).',
         'Nêu 1 nhận xét ngắn về không khí hoặc sự tiện lợi của môi trường này.',
