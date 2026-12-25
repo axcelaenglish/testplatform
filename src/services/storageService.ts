@@ -159,12 +159,24 @@ export async function saveSubmissionToCloud(
   submission: TestSubmission,
   audioSamples: SpeakingAudioSample[] = []
 ): Promise<void> {
-  // Always mirror submission & recorded Speaking audio locally for immediate access
+  // 1. Always mirror submission & recorded Speaking audio locally for immediate access
   saveLocalSubmission(submission);
   if (audioSamples.length > 0) {
     await saveLocalSpeakingAudioClips(submission.id, audioSamples);
   }
 
+  // 2. Always persist to shared Cloud DB backend (works for ALL Email+PIN learners without Google Sign-In)
+  try {
+    await fetch('/api/v1/submissions/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ submission }),
+    });
+  } catch (apiErr) {
+    console.warn('[Submissions] Shared Cloud DB sync warning:', apiErr);
+  }
+
+  // 3. Also mirror to Firestore if user is signed in with verified Google account
   const user = auth.currentUser;
   if (!user || !user.emailVerified) {
     return;
@@ -265,6 +277,16 @@ export async function updateSubmissionWebhookInCloud(
 ): Promise<void> {
   updateLocalSubmissionWebhook(submissionId, webhookStatus, webhookMessage);
 
+  try {
+    await fetch(`/api/v1/submissions/${encodeURIComponent(submissionId)}/webhook`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ webhookStatus, webhookMessage }),
+    });
+  } catch {
+    // Non-blocking
+  }
+
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return;
 
@@ -281,6 +303,14 @@ export async function updateSubmissionWebhookInCloud(
 export async function deleteSubmissionFromCloud(submissionId: string): Promise<void> {
   deleteLocalSubmission(submissionId);
   await deleteLocalSpeakingAudioClips(submissionId);
+
+  try {
+    await fetch(`/api/v1/submissions/${encodeURIComponent(submissionId)}`, {
+      method: 'DELETE',
+    });
+  } catch {
+    // Non-blocking
+  }
 
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return;
@@ -306,57 +336,82 @@ export async function deleteSubmissionFromCloud(submissionId: string): Promise<v
 
 export async function fetchAllSubmissions(isCloudAdmin: boolean): Promise<TestSubmission[]> {
   const local = loadLocalSubmissions();
-  const user = auth.currentUser;
-  if (!user || !user.emailVerified) {
-    return local;
+  const byId = new Map<string, TestSubmission>();
+  for (const item of local) {
+    if (item && item.id) byId.set(item.id, item);
   }
 
-  const path = 'submissions';
+  // 1. Pull from shared Cloud DB API (works across all devices & Admin PIN sessions)
   try {
-    const q = isCloudAdmin
-      ? query(collection(db, path), orderBy('createdAt', 'desc'), limit(100))
-      : query(
-          collection(db, path),
-          where('ownerId', '==', user.uid),
-          orderBy('createdAt', 'desc'),
-          limit(50)
-        );
-    const snap = await getDocs(q);
-    const cloudItems: TestSubmission[] = snap.docs.map((d) => {
-      const data = d.data();
-      const createdAtIso =
-        data.createdAt && typeof data.createdAt.toDate === 'function'
-          ? data.createdAt.toDate().toISOString()
-          : new Date().toISOString();
-      return {
-        id: data.id || d.id,
-        ownerId: data.ownerId || '',
-        learnerName: data.learnerName || 'Candidate',
-        learnerEmail: data.learnerEmail || '',
-        organization: data.organization || '',
-        overallBand: data.overallBand,
-        listeningBand: data.listeningBand,
-        readingBand: data.readingBand,
-        useOfEnglishBand: data.useOfEnglishBand,
-        speakingBand: data.speakingBand,
-        part1Summary: data.part1Summary,
-        speakingSummary: data.speakingSummary,
-        diagnosticReport: data.diagnosticReport,
-        webhookStatus: data.webhookStatus || 'not_configured',
-        status: 'completed',
-        createdAtIso,
-      };
-    });
-
-    // Merge cloud items with any local-only guest items (deduplicated by id)
-    const cloudIds = new Set(cloudItems.map((c) => c.id));
-    const localOnly = local.filter((l) => !cloudIds.has(l.id));
-    return [...cloudItems, ...localOnly].sort(
-      (a, b) => new Date(b.createdAtIso).getTime() - new Date(a.createdAtIso).getTime()
-    );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+    const res = await fetch('/api/v1/submissions?limit=200');
+    if (res.ok) {
+      const data = (await res.json()) as { submissions?: TestSubmission[] };
+      if (Array.isArray(data.submissions)) {
+        for (const item of data.submissions) {
+          if (item && item.id) {
+            byId.set(item.id, item);
+          }
+        }
+      }
+    }
+  } catch {
+    // Offline/static fallback
   }
+
+  // 2. Also pull from Firestore if signed-in Firebase user
+  const user = auth.currentUser;
+  if (user && user.emailVerified) {
+    const path = 'submissions';
+    try {
+      const q = isCloudAdmin
+        ? query(collection(db, path), orderBy('createdAt', 'desc'), limit(100))
+        : query(
+            collection(db, path),
+            where('ownerId', '==', user.uid),
+            orderBy('createdAt', 'desc'),
+            limit(50)
+          );
+      const snap = await getDocs(q);
+      for (const d of snap.docs) {
+        const data = d.data();
+        const createdAtIso =
+          data.createdAt && typeof data.createdAt.toDate === 'function'
+            ? data.createdAt.toDate().toISOString()
+            : new Date().toISOString();
+        const id = data.id || d.id;
+        byId.set(id, {
+          id,
+          ownerId: data.ownerId || '',
+          learnerName: data.learnerName || 'Candidate',
+          learnerEmail: data.learnerEmail || '',
+          organization: data.organization || '',
+          overallBand: data.overallBand,
+          listeningBand: data.listeningBand,
+          readingBand: data.readingBand,
+          useOfEnglishBand: data.useOfEnglishBand,
+          speakingBand: data.speakingBand,
+          part1Summary: data.part1Summary,
+          speakingSummary: data.speakingSummary,
+          diagnosticReport: data.diagnosticReport,
+          webhookStatus: data.webhookStatus || 'not_configured',
+          status: 'completed',
+          createdAtIso,
+        });
+      }
+    } catch (error) {
+      console.warn('[Submissions] Firestore read skipped, using Cloud DB / local:', error);
+    }
+  }
+
+  const merged = Array.from(byId.values()).sort(
+    (a, b) => new Date(b.createdAtIso).getTime() - new Date(a.createdAtIso).getTime()
+  );
+  try {
+    localStorage.setItem(LS_SUBMISSIONS_KEY, JSON.stringify(merged.slice(0, 100)));
+  } catch {
+    // Ignore quota errors
+  }
+  return merged;
 }
 
 export async function fetchQuestionBank(): Promise<QuestionItem[]> {
@@ -457,33 +512,60 @@ export async function saveQuestionBankToCloud(
 }
 
 export async function fetchPlatformSettings(isCloudAdmin: boolean): Promise<PlatformSettings> {
-  const local = loadLocalSettings();
+  let resolved = loadLocalSettings();
+
+  // 1. Pull from shared Cloud DB API
+  try {
+    const res = await fetch('/api/v1/settings');
+    if (res.ok) {
+      const data = (await res.json()) as { settings?: Partial<PlatformSettings> | null };
+      if (data.settings && typeof data.settings === 'object') {
+        resolved = {
+          ...resolved,
+          ...data.settings,
+          webhookUrl:
+            typeof data.settings.webhookUrl === 'string'
+              ? data.settings.webhookUrl
+              : resolved.webhookUrl,
+          autoDispatchWebhook:
+            typeof data.settings.autoDispatchWebhook === 'boolean'
+              ? data.settings.autoDispatchWebhook
+              : resolved.autoDispatchWebhook,
+        };
+        saveLocalSettings(resolved);
+      }
+    }
+  } catch {
+    // Non-blocking
+  }
+
+  // 2. Also check Firestore if signed-in Cloud Admin
   if (!isCloudAdmin || !auth.currentUser?.emailVerified) {
-    return local;
+    return resolved;
   }
 
   const path = 'settings/global';
   try {
     const snap = await getDoc(doc(db, 'settings', 'global'));
-    if (!snap.exists()) return local;
+    if (!snap.exists()) return resolved;
     const data = snap.data();
-    const resolved: PlatformSettings = {
-      ...local,
-      webhookUrl: typeof data.webhookUrl === 'string' ? data.webhookUrl : local.webhookUrl,
+    const merged: PlatformSettings = {
+      ...resolved,
+      webhookUrl: typeof data.webhookUrl === 'string' ? data.webhookUrl : resolved.webhookUrl,
       autoDispatchWebhook:
         typeof data.autoDispatchWebhook === 'boolean'
           ? data.autoDispatchWebhook
-          : local.autoDispatchWebhook,
+          : resolved.autoDispatchWebhook,
       updatedAtIso:
         data.updatedAt && typeof data.updatedAt.toDate === 'function'
           ? data.updatedAt.toDate().toISOString()
-          : undefined,
+          : resolved.updatedAtIso,
     };
-    saveLocalSettings(resolved);
-    return resolved;
+    saveLocalSettings(merged);
+    return merged;
   } catch (error) {
-    console.warn(`[Settings] Falling back to local settings for ${path}:`, error);
-    return local;
+    console.warn(`[Settings] Falling back to resolved settings for ${path}:`, error);
+    return resolved;
   }
 }
 
@@ -492,6 +574,17 @@ export async function savePlatformSettingsToCloud(
   isCloudAdmin: boolean
 ): Promise<void> {
   saveLocalSettings(settings);
+
+  try {
+    await fetch('/api/v1/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settings }),
+    });
+  } catch {
+    // Non-blocking
+  }
+
   if (!isCloudAdmin || !auth.currentUser?.emailVerified) {
     return;
   }

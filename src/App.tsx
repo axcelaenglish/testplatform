@@ -12,6 +12,7 @@ import { RubricReference } from './components/RubricReference';
 import { SpeakingAudioClipPlayer } from './components/SpeakingAudioClipPlayer';
 import { SpeakingTestView } from './components/SpeakingTestView';
 import { computeOverallCEFRBand } from './engine/adaptiveEngine';
+import { useAutoUpdate } from './hooks/useAutoUpdate';
 import { auth, googleProvider } from './lib/firebase';
 import { dispatchWebhook } from './services/apiService';
 import {
@@ -46,6 +47,7 @@ import {
   SpeakingPartNumber,
   SpeakingResponseRecord,
   TestMode,
+  TestScope,
   TestSubmission,
 } from './types';
 
@@ -58,6 +60,7 @@ interface CandidateProfile {
   assignedExamForm?: ExamFormId;
   inviteId?: string;
   testMode: TestMode;
+  testScope: TestScope;
 }
 
 type AdminSandboxState =
@@ -189,13 +192,115 @@ export default function App() {
 
   const handleStartExam = (profile: CandidateProfile) => {
     setCandidate(profile);
-    setPart1Result(null);
     setLatestSubmission(null);
+    if (profile.testScope === 'part2_only') {
+      setPart1Result({
+        ...createSyntheticPart1Result('B1'),
+        stopReason: 'Speaking-only assessment (Part 2 Only).',
+      });
+      setLearnerStage('part2');
+      return;
+    }
+    setPart1Result(null);
     setLearnerStage('part1');
   };
 
-  const handleCompletePart1 = (result: Part1Result) => {
+  const handleCompletePart1 = async (result: Part1Result) => {
     setPart1Result(result);
+
+    if (candidate && candidate.testScope === 'part1_only') {
+      const submissionId = `cefr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const missedSummary =
+        result.missedLearningPoints.length > 0
+          ? result.missedLearningPoints
+              .slice(0, 6)
+              .map((m) => `• [${m.tier} · ${m.skill}] ${m.learningPoint}`)
+              .join('\n')
+          : 'Không ghi nhận lỗi sai trọng yếu ở Phần 1.';
+
+      const submission: TestSubmission = {
+        id: submissionId,
+        ownerId: user?.uid || 'guest_local',
+        learnerName: candidate.learnerName,
+        learnerEmail: candidate.learnerEmail,
+        organization: candidate.organization,
+        overallBand: result.part1Band,
+        listeningBand: result.listeningBand,
+        readingBand: result.readingBand,
+        useOfEnglishBand: result.useOfEnglishBand,
+        speakingBand: result.part1Band,
+        part1Summary: result,
+        speakingSummary: {
+          anchorBand: result.part1Band,
+          responses: [],
+          rubric: {
+            fluencyCoherence: 0,
+            lexicalResource: 0,
+            grammaticalRangeAccuracy: 0,
+            taskAchievementPronunciation: 0,
+          },
+          rubricNotesVi: {
+            fluencyCoherence: 'Bài thi này chỉ đánh giá Phần 1 (không bao gồm Speaking).',
+            lexicalResource: 'Bài thi này chỉ đánh giá Phần 1 (không bao gồm Speaking).',
+            grammaticalRangeAccuracy: 'Bài thi này chỉ đánh giá Phần 1 (không bao gồm Speaking).',
+            taskAchievementPronunciation: 'Bài thi này chỉ đánh giá Phần 1 (không bao gồm Speaking).',
+          },
+          evaluatedBy: 'demo',
+          usedAudioGrading: false,
+        },
+        diagnosticReport: {
+          overallSummaryVi: `Thí sinh hoàn thành Phần 1 (Listening · Reading · Use of Language) đạt trình độ CEFR ${result.part1Band}. Listening: ${result.listeningBand} · Reading: ${result.readingBand} · Use of Language: ${result.useOfEnglishBand}.`,
+          recommendedCourseTrack: `CEFR ${result.part1Band} (Dựa trên Phần 1: Nghe · Đọc · Ngữ pháp)`,
+          recommendedPlacementVi: `Kết quả Phần 1 xác định trình độ nền tảng ${result.part1Band}. ${result.stopReason}`,
+          listeningAnalysisVi: `Kỹ năng Nghe hiểu đạt mức ${result.listeningBand}.`,
+          readingAnalysisVi: `Kỹ năng Đọc hiểu đạt mức ${result.readingBand}.`,
+          useOfEnglishAnalysisVi: `Kỹ năng Ngữ pháp & Từ vựng đạt mức ${result.useOfEnglishBand}.`,
+          speakingAnalysisVi: 'Không áp dụng (tài khoản được cấu hình chỉ thi Phần 1).',
+          learningPointsGapVi: missedSummary,
+          speakingUpgrades: [],
+          nextStudyFocusVi:
+            'Tập trung ôn tập các điểm Ngữ pháp / Từ vựng vừa làm sai ở Phần 1 và bổ sung thêm đánh giá Speaking khi cần xếp lớp giao tiếp.',
+        },
+        webhookStatus: 'not_configured',
+        testMode: candidate.testMode,
+        testScope: 'part1_only',
+        status: 'completed',
+        createdAtIso: new Date().toISOString(),
+      };
+
+      if (settings.webhookUrl && settings.autoDispatchWebhook) {
+        const hookResult = await dispatchWebhook(settings.webhookUrl, {
+          event: 'cefr_placement_test.completed',
+          submission,
+        });
+        submission.webhookStatus = hookResult.ok ? 'synced' : 'failed';
+        submission.webhookMessage = hookResult.ok
+          ? `HTTP ${hookResult.status ?? 200}`
+          : hookResult.error;
+      }
+
+      await saveSubmissionToCloud(submission, []);
+
+      if (candidate.inviteId) {
+        const matched = invites.find((i) => i.id === candidate.inviteId);
+        if (matched) {
+          const updatedInvite: CandidateInvite = {
+            ...matched,
+            status: 'completed',
+            completedAtIso: submission.createdAtIso,
+            submissionId: submission.id,
+          };
+          const nextInvites = await upsertCandidateInvite(updatedInvite, isCloudAdmin);
+          setInvites(nextInvites);
+        }
+      }
+
+      setSubmissions((prev) => [submission, ...prev.filter((s) => s.id !== submission.id)]);
+      setLatestSubmission(submission);
+      setLearnerStage('completed');
+      return;
+    }
+
     setLearnerStage('part1_bridge');
   };
 
@@ -206,12 +311,15 @@ export default function App() {
   ) => {
     if (!candidate || !part1Result) return;
 
-    const overallBand = computeOverallCEFRBand({
-      listening: part1Result.listeningBand,
-      reading: part1Result.readingBand,
-      useOfEnglish: part1Result.useOfEnglishBand,
-      speaking: evaluation.speakingBand,
-    });
+    const overallBand =
+      candidate.testScope === 'part2_only'
+        ? evaluation.speakingBand
+        : computeOverallCEFRBand({
+            listening: part1Result.listeningBand,
+            reading: part1Result.readingBand,
+            useOfEnglish: part1Result.useOfEnglishBand,
+            speaking: evaluation.speakingBand,
+          });
 
     const submissionId = `cefr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
@@ -225,9 +333,14 @@ export default function App() {
       learnerEmail: candidate.learnerEmail,
       organization: candidate.organization,
       overallBand,
-      listeningBand: part1Result.listeningBand,
-      readingBand: part1Result.readingBand,
-      useOfEnglishBand: part1Result.useOfEnglishBand,
+      listeningBand:
+        candidate.testScope === 'part2_only' ? evaluation.speakingBand : part1Result.listeningBand,
+      readingBand:
+        candidate.testScope === 'part2_only' ? evaluation.speakingBand : part1Result.readingBand,
+      useOfEnglishBand:
+        candidate.testScope === 'part2_only'
+          ? evaluation.speakingBand
+          : part1Result.useOfEnglishBand,
       speakingBand: evaluation.speakingBand,
       part1Summary: part1Result,
       speakingSummary: {
@@ -241,6 +354,7 @@ export default function App() {
       diagnosticReport: evaluation.diagnosticReport,
       webhookStatus,
       testMode: candidate.testMode,
+      testScope: candidate.testScope,
       status: 'completed',
       createdAtIso: new Date().toISOString(),
     };
@@ -258,17 +372,6 @@ export default function App() {
     }
 
     await saveSubmissionToCloud(submission, audioSamples);
-
-    // Mirror submission to server API so axcelaenglish/lms can query results via REST API
-    try {
-      await fetch('/api/v1/submissions/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ submission }),
-      });
-    } catch {
-      // Non-blocking
-    }
 
     // Mark matching candidate invite as completed
     if (candidate.inviteId) {
@@ -335,9 +438,25 @@ export default function App() {
     activeView === 'learner' &&
     (learnerStage === 'part1' || learnerStage === 'part1_bridge' || learnerStage === 'part2');
 
+  const { updateAvailable, reloadNow } = useAutoUpdate({
+    deferReload: examInProgress || (activeView === 'learner' && learnerStage === 'completed'),
+  });
+
   return (
     <ErrorBoundary>
       <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col">
+        {updateAvailable && !examInProgress && (
+          <div className="bg-[#13294B] text-white text-xs px-4 py-2 flex items-center justify-center gap-3 no-print">
+            <span>Hệ thống vừa có bản cập nhật mới.</span>
+            <button
+              type="button"
+              onClick={reloadNow}
+              className="px-2.5 py-1 rounded bg-white text-[#13294B] font-semibold hover:bg-slate-100 transition-colors"
+            >
+              Tải lại ngay
+            </button>
+          </div>
+        )}
         <Header
           activeView={activeView}
           onNavigate={navigateToView}

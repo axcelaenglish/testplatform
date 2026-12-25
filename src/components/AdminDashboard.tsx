@@ -206,7 +206,45 @@ export function AdminDashboard({
   const [reportAudioClips, setReportAudioClips] = useState<Record<string, SpeakingAudioSample>>({});
   const [loadingReportAudio, setLoadingReportAudio] = useState(false);
 
+  // Live Cloud DB sync status from /api/health
+  const [cloudDbStatus, setCloudDbStatus] = useState<{
+    checked: boolean;
+    connected: boolean;
+    provider: 'upstash_redis' | 'supabase' | 'local_file';
+    isVercel: boolean;
+  }>({ checked: false, connected: false, provider: 'local_file', isVercel: false });
+
   const hasAccess = isCloudAdmin || pinUnlocked;
+
+  useEffect(() => {
+    if (!hasAccess) return;
+    let active = true;
+    const loadHealth = async () => {
+      try {
+        const res = await fetch('/api/health', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          cloudDbConnected?: boolean;
+          cloudDbProvider?: 'upstash_redis' | 'supabase' | 'local_file';
+          isVercel?: boolean;
+        };
+        if (active) {
+          setCloudDbStatus({
+            checked: true,
+            connected: Boolean(data.cloudDbConnected),
+            provider: data.cloudDbProvider || 'local_file',
+            isVercel: Boolean(data.isVercel),
+          });
+        }
+      } catch {
+        // Ignore offline
+      }
+    };
+    void loadHealth();
+    return () => {
+      active = false;
+    };
+  }, [hasAccess, loadingData]);
 
   const selectedSubmission = useMemo(
     () => submissions.find((s) => s.id === selectedSubmissionId) ?? null,
@@ -1219,14 +1257,43 @@ export function AdminDashboard({
         <div>
           <p className="text-xs text-slate-500">
             Academic Management Console ·{' '}
-            {isCloudAdmin ? 'Cloud Sync Active (Firestore)' : 'PIN Session (Local Cache)'}
+            {cloudDbStatus.connected
+              ? `Cloud DB Đồng bộ (${cloudDbStatus.provider === 'upstash_redis' ? 'Upstash Redis' : 'Supabase'})`
+              : isCloudAdmin
+              ? 'Firestore Active (Chưa gắn Cloud DB cho PIN)'
+              : 'Lưu cục bộ (Chưa gắn Cloud DB)'}
           </p>
           <h1 className="font-display text-2xl font-bold text-slate-900 mt-1">
             CEFR Placement Admin Dashboard
           </h1>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {cloudDbStatus.checked && (
+            <span
+              title={
+                cloudDbStatus.connected
+                  ? 'Dữ liệu Email/PIN, kết quả 4 kỹ năng & báo cáo AI đang đồng bộ thời gian thực trên mọi thiết bị.'
+                  : 'Vào Vercel → tab Storage → Create Upstash Redis → Connect Project để đồng bộ dữ liệu đa thiết bị.'
+              }
+              className={`inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-lg border ${
+                cloudDbStatus.connected
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : 'bg-amber-50 text-amber-800 border-amber-200'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  cloudDbStatus.connected ? 'bg-emerald-600' : 'bg-amber-500'
+                }`}
+              />
+              <span>
+                {cloudDbStatus.connected
+                  ? `Cloud DB: ${cloudDbStatus.provider === 'upstash_redis' ? 'Upstash Redis' : 'Supabase'}`
+                  : 'Chưa gắn Cloud DB'}
+              </span>
+            </span>
+          )}
           <button
             type="button"
             onClick={() => void onRefreshData()}

@@ -26,6 +26,7 @@ import {
   CandidateInvite,
   PlatformSettings,
   TestMode,
+  TestScope,
   TestSubmission,
 } from '../types';
 import {
@@ -36,6 +37,12 @@ import {
   generateRandomPin,
   parseEmailList,
 } from '../utils/inviteTemplates';
+
+const SCOPE_OPTIONS: Array<{ value: TestScope; label: string; sub: string }> = [
+  { value: 'full', label: 'Full Test (Part 1 + 2)', sub: 'L · R · UoL + Speaking' },
+  { value: 'part1_only', label: 'Chỉ Part 1', sub: 'Listening · Reading · UoL' },
+  { value: 'part2_only', label: 'Chỉ Part 2', sub: 'Speaking AI (10 câu)' },
+];
 
 interface AdminCandidateAccessProps {
   invites: CandidateInvite[];
@@ -64,12 +71,14 @@ export function AdminCandidateAccess({
   const [pinInput, setPinInput] = useState(() => generateRandomPin(6));
   const [examFormChoice, setExamFormChoice] = useState<CandidateExamFormChoice>('AUTO');
   const [testModeChoice, setTestModeChoice] = useState<TestMode>('standard');
+  const [testScopeChoice, setTestScopeChoice] = useState<TestScope>('full');
 
   // Bulk paste input
   const [bulkText, setBulkText] = useState('');
   const [bulkOrg, setBulkOrg] = useState('');
   const [bulkForm, setBulkForm] = useState<CandidateExamFormChoice>('AUTO');
   const [bulkTestMode, setBulkTestMode] = useState<TestMode>('standard');
+  const [bulkTestScope, setBulkTestScope] = useState<TestScope>('full');
 
   // CC & Public URL
   const [ccInput, setCcInput] = useState(settings.defaultCcEmails || '');
@@ -182,8 +191,9 @@ export function AdminCandidateAccess({
       fullName: fallbackName,
       organization: orgInput.trim(),
       pin: pinInput.trim() || generateRandomPin(6),
-      examForm: testModeChoice === 'comprehensive' ? 'AUTO' : examFormChoice,
+      examForm: examFormChoice,
       testMode: testModeChoice,
+      testScope: testScopeChoice,
       status: 'pending',
       createdAtIso: new Date().toISOString(),
       ccEmails: ccEmails.length > 0 ? ccEmails : undefined,
@@ -194,14 +204,16 @@ export function AdminCandidateAccess({
     setEmailInput('');
     setNameInput('');
     setPinInput(generateRandomPin(6));
+    const scopeName =
+      testScopeChoice === 'part1_only'
+        ? 'Chỉ Part 1 (L/R/UoL)'
+        : testScopeChoice === 'part2_only'
+        ? 'Chỉ Part 2 (Speaking)'
+        : 'Full Test (Part 1 + 2)';
     setNotice({
       type: 'success',
-      text: `Đã tạo tài khoản cho ${newInvite.email} · Mã PIN: ${newInvite.pin} · ${
-        newInvite.testMode === 'comprehensive'
-          ? 'Bản Toàn Diện (50–60p)'
-          : newInvite.examForm === 'AUTO'
-          ? 'Bản Nhanh · Đề ngẫu nhiên A–E'
-          : `Bản Nhanh · ${newInvite.examForm}`
+      text: `Đã tạo tài khoản cho ${newInvite.email} · PIN: ${newInvite.pin} · ${scopeName} · ${
+        newInvite.examForm === 'AUTO' ? 'Auto A–E' : newInvite.examForm
       }.`,
     });
   };
@@ -239,8 +251,9 @@ export function AdminCandidateAccess({
         fullName,
         organization: org,
         pin: generateRandomPin(6),
-        examForm: bulkTestMode === 'comprehensive' ? 'AUTO' : bulkForm,
+        examForm: bulkForm,
         testMode: bulkTestMode,
+        testScope: bulkTestScope,
         status: 'pending',
         createdAtIso: new Date().toISOString(),
         ccEmails: ccEmails.length > 0 ? ccEmails : undefined,
@@ -706,26 +719,66 @@ export function AdminCandidateAccess({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Chế độ bài thi
-                  </label>
-                  <select
-                    value={testModeChoice}
-                    onChange={(e) => setTestModeChoice(e.target.value as TestMode)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#13294B]/20 focus:border-[#13294B]"
-                  >
-                    <option value="standard">Chuẩn nhanh (25–35p · ~40 câu)</option>
-                    <option value="comprehensive">
-                      Toàn diện (50–60p · 85–100 câu · Khóa 3 lớp)
-                    </option>
-                  </select>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Phần thi giao cho học viên
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {SCOPE_OPTIONS.map((opt) => {
+                    const active = testScopeChoice === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setTestScopeChoice(opt.value)}
+                        className={`px-2.5 py-2 rounded-lg border text-left transition-colors ${
+                          active
+                            ? 'bg-[#13294B] text-white border-[#13294B]'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        <p className="text-xs font-semibold leading-tight">{opt.label}</p>
+                        <p
+                          className={`text-[10px] mt-0.5 leading-tight ${
+                            active ? 'text-slate-200' : 'text-slate-500'
+                          }`}
+                        >
+                          {opt.sub}
+                        </p>
+                      </button>
+                    );
+                  })}
                 </div>
+              </div>
+
+              <div
+                className={`grid grid-cols-1 ${
+                  testScopeChoice === 'part2_only' ? '' : 'sm:grid-cols-2'
+                } gap-3`}
+              >
+                {testScopeChoice !== 'part2_only' && (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Độ dài Part 1
+                    </label>
+                    <select
+                      value={testModeChoice}
+                      onChange={(e) => setTestModeChoice(e.target.value as TestMode)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#13294B]/20 focus:border-[#13294B]"
+                    >
+                      <option value="standard">Chuẩn nhanh (25–35p · ~40 câu)</option>
+                      <option value="comprehensive">
+                        Toàn diện (50–60p · 85–100 câu · Khóa 3 lớp)
+                      </option>
+                    </select>
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Chọn bộ đề (5 bộ × 108 câu)
+                    {testScopeChoice === 'part2_only'
+                      ? 'Chọn bộ đề Speaking (5 bộ × 10 câu)'
+                      : 'Chọn bộ đề (5 bộ × 108 câu)'}
                   </label>
                   <select
                     value={examFormChoice}
@@ -735,16 +788,19 @@ export function AdminCandidateAccess({
                     <option value="AUTO">Tự động ngẫu nhiên (Form A–E)</option>
                     {EXAM_FORMS.map((f) => (
                       <option key={f} value={f}>
-                        Chỉ định cố định: {f} (108 câu)
+                        Chỉ định cố định: {f} (
+                        {testScopeChoice === 'part2_only' ? '10 câu Speaking' : '108 câu'})
                       </option>
                     ))}
                   </select>
                 </div>
               </div>
               <p className="text-[11px] text-slate-500">
-                Mỗi bộ đề (Form A–E) gồm đủ <strong>108 câu độc lập từ Pre-A1 đến C1</strong> (6 câu
-                mỗi kỹ năng/bậc) để double-check cùng trình độ khi làm sai mà không trùng đề giữa các
-                thí sinh.
+                {testScopeChoice === 'part2_only'
+                  ? 'Học viên đăng nhập sẽ vào thẳng Phần 2: Speaking AI gồm 10 câu từ dễ đến khó (Pre-A1 → C1), không cần làm Part 1.'
+                  : testScopeChoice === 'part1_only'
+                  ? 'Học viên chỉ làm Phần 1 (Listening · Reading · Use of Language) và nhận báo cáo kết quả ngay sau khi nộp, không thi Speaking.'
+                  : 'Học viên làm trọn vẹn từ đầu đến cuối: Phần 1 (Nghe · Đọc · Ngữ pháp) → Phần 2 (Speaking AI 10 câu) và nhận báo cáo 4 kỹ năng.'}
               </p>
 
               <button
@@ -774,7 +830,43 @@ export function AdminCandidateAccess({
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Phần thi cho nhóm này
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {SCOPE_OPTIONS.map((opt) => {
+                    const active = bulkTestScope === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setBulkTestScope(opt.value)}
+                        className={`px-2.5 py-2 rounded-lg border text-left transition-colors ${
+                          active
+                            ? 'bg-[#0E7C4B] text-white border-[#0E7C4B]'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        <p className="text-xs font-semibold leading-tight">{opt.label}</p>
+                        <p
+                          className={`text-[10px] mt-0.5 leading-tight ${
+                            active ? 'text-emerald-100' : 'text-slate-500'
+                          }`}
+                        >
+                          {opt.sub}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div
+                className={`grid grid-cols-1 ${
+                  bulkTestScope === 'part2_only' ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+                } gap-3`}
+              >
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     Công ty / Lớp mặc định
@@ -787,22 +879,24 @@ export function AdminCandidateAccess({
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#13294B]"
                   />
                 </div>
+                {bulkTestScope !== 'part2_only' && (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Độ dài Part 1
+                    </label>
+                    <select
+                      value={bulkTestMode}
+                      onChange={(e) => setBulkTestMode(e.target.value as TestMode)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#13294B]"
+                    >
+                      <option value="standard">Chuẩn nhanh (25–35p)</option>
+                      <option value="comprehensive">Toàn diện (50–60p)</option>
+                    </select>
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Chế độ bài thi
-                  </label>
-                  <select
-                    value={bulkTestMode}
-                    onChange={(e) => setBulkTestMode(e.target.value as TestMode)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#13294B]"
-                  >
-                    <option value="standard">Chuẩn nhanh (25–35p)</option>
-                    <option value="comprehensive">Toàn diện (50–60p)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Bộ đề cho nhóm này
+                    {bulkTestScope === 'part2_only' ? 'Bộ đề Speaking' : 'Bộ đề cho nhóm này'}
                   </label>
                   <select
                     value={bulkForm}
@@ -1168,21 +1262,35 @@ export function AdminCandidateAccess({
                         </div>
                       </td>
                       <td className="py-3 px-3">
-                        {inv.testMode === 'comprehensive' ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#E6F5EE] text-[#0E7C4B]">
-                            Toàn diện (50–60p)
-                          </span>
-                        ) : (
-                          <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium ${
-                              inv.examForm === 'AUTO'
-                                ? 'bg-slate-100 text-slate-700'
-                                : 'bg-[#13294B]/10 text-[#13294B]'
-                            }`}
-                          >
-                            Nhanh · {inv.examForm === 'AUTO' ? 'Auto' : inv.examForm}
-                          </span>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1">
+                          {inv.testScope === 'part2_only' ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-800">
+                              Chỉ Part 2 (Speaking) · {inv.examForm === 'AUTO' ? 'Auto' : inv.examForm}
+                            </span>
+                          ) : (
+                            <>
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                  inv.testScope === 'part1_only'
+                                    ? 'bg-amber-50 text-amber-800'
+                                    : 'bg-[#E6F5EE] text-[#0E7C4B]'
+                                }`}
+                              >
+                                {inv.testScope === 'part1_only' ? 'Chỉ Part 1' : 'Full P1+P2'}
+                              </span>
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                                  inv.testMode === 'comprehensive'
+                                    ? 'bg-[#13294B]/10 text-[#13294B]'
+                                    : 'bg-slate-100 text-slate-700'
+                                }`}
+                              >
+                                {inv.testMode === 'comprehensive' ? 'Toàn diện' : 'Nhanh'} ·{' '}
+                                {inv.examForm === 'AUTO' ? 'Auto' : inv.examForm}
+                              </span>
+                            </>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 px-3">
                         {inv.status === 'completed' ? (

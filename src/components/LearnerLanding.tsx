@@ -4,7 +4,7 @@ import { Loader2, Pause, Volume2 } from 'lucide-react';
 import axcelaLogo from '../assets/axcela-logo.png';
 import { useSpeechAudio } from '../hooks/useSpeechAudio';
 import { verifyCandidatePin } from '../services/storageService';
-import { ExamFormId, TestMode } from '../types';
+import { ExamFormId, TestMode, TestScope } from '../types';
 import { getSavedComprehensiveSession } from './ComprehensiveTestView';
 
 interface LearnerLandingProps {
@@ -22,6 +22,7 @@ interface LearnerLandingProps {
     assignedExamForm?: ExamFormId;
     inviteId?: string;
     testMode: TestMode;
+    testScope: TestScope;
   }) => void;
 }
 
@@ -119,6 +120,7 @@ export function LearnerLanding({
               : undefined,
           inviteId: result.invite.id,
           testMode: result.invite.testMode || 'standard',
+          testScope: result.invite.testScope || 'full',
         });
       } finally {
         setVerifying(false);
@@ -136,6 +138,7 @@ export function LearnerLanding({
       learnerEmail: learnerEmail.trim(),
       organization: organization.trim(),
       testMode: guestTestMode,
+      testScope: 'full',
     });
   };
 

@@ -30,8 +30,13 @@ const audioAi = new GoogleGenAI({
 const ttsCache = new Map<string, Buffer>();
 const TTS_CACHE_LIMIT = 80;
 
-// Lightweight JSON mirror store for Candidate Invites (Email + PIN) & Submissions
-// Works locally (./data/axcela-store.json) and on serverless (/tmp/axcela-store.json)
+// ==================== UNIFIED PERSISTENT STORE ====================
+// Priority:
+// 1. Upstash Redis / Vercel KV REST (UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN
+//    or KV_REST_API_URL + KV_REST_API_TOKEN) — 2-click free Vercel Storage
+// 2. Supabase PostgREST (SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY)
+// 3. Local JSON file fallback (./data/axcela-store.json locally, /tmp/axcela-store.json on Vercel)
+
 interface StoredCandidateInvite {
   id: string;
   email: string;
@@ -40,6 +45,7 @@ interface StoredCandidateInvite {
   pin: string;
   examForm: string;
   testMode?: string;
+  testScope?: string;
   status: 'pending' | 'sent' | 'completed';
   createdAtIso: string;
   sentAtIso?: string;
@@ -63,16 +69,132 @@ interface StoredSubmission {
   [key: string]: unknown;
 }
 
+interface StoredPlatformSettings {
+  webhookUrl: string;
+  autoDispatchWebhook: boolean;
+  publicTestUrl?: string;
+  defaultCcEmails?: string;
+  requirePinForLearners?: boolean;
+  updatedAtIso?: string;
+}
+
 interface StoreData {
   candidates: StoredCandidateInvite[];
   submissions: StoredSubmission[];
+  settings?: StoredPlatformSettings;
 }
+
+type CloudDbProvider = 'upstash_redis' | 'supabase' | 'local_file';
 
 const STORE_FILE_PATH = process.env.VERCEL
   ? '/tmp/axcela-store.json'
   : path.resolve(__dirname, 'data', 'axcela-store.json');
 
-function loadStore(): StoreData {
+const REDIS_CANDIDATES_KEY = 'axcela:candidates';
+const REDIS_SUBMISSIONS_KEY = 'axcela:submissions';
+const REDIS_SETTINGS_KEY = 'axcela:settings';
+
+function getUpstashConfig(): { url: string; token: string } | null {
+  const url = (
+    process.env.UPSTASH_REDIS_REST_URL ||
+    process.env.KV_REST_API_URL ||
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const token = (
+    process.env.UPSTASH_REDIS_REST_TOKEN ||
+    process.env.KV_REST_API_TOKEN ||
+    ''
+  ).trim();
+  if (url && token) return { url, token };
+  return null;
+}
+
+function getSupabaseConfig(): { url: string; key: string } | null {
+  const url = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (url && key) return { url, key };
+  return null;
+}
+
+function getCloudDbProvider(): CloudDbProvider {
+  if (getUpstashConfig()) return 'upstash_redis';
+  if (getSupabaseConfig()) return 'supabase';
+  return 'local_file';
+}
+
+async function upstashCommand<T = unknown>(command: string[]): Promise<T> {
+  const cfg = getUpstashConfig();
+  if (!cfg) throw new Error('Upstash Redis is not configured.');
+  const res = await fetch(cfg.url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(command),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Upstash HTTP ${res.status}: ${errText.slice(0, 200)}`);
+  }
+  const data = (await res.json()) as { result?: T; error?: string };
+  if (data.error) throw new Error(`Upstash error: ${data.error}`);
+  return data.result as T;
+}
+
+function parseRedisHashValues<T>(raw: unknown): T[] {
+  const out: T[] = [];
+  if (Array.isArray(raw)) {
+    for (let i = 0; i < raw.length; i += 2) {
+      const val = raw[i + 1];
+      if (typeof val === 'string') {
+        try {
+          out.push(JSON.parse(val) as T);
+        } catch {
+          // Skip malformed item
+        }
+      }
+    }
+  } else if (raw && typeof raw === 'object') {
+    for (const val of Object.values(raw as Record<string, unknown>)) {
+      if (typeof val === 'string') {
+        try {
+          out.push(JSON.parse(val) as T);
+        } catch {
+          // Skip malformed item
+        }
+      }
+    }
+  }
+  return out;
+}
+
+async function supabaseFetch<T = unknown>(
+  pathWithQuery: string,
+  init: RequestInit = {}
+): Promise<T> {
+  const cfg = getSupabaseConfig();
+  if (!cfg) throw new Error('Supabase is not configured.');
+  const res = await fetch(`${cfg.url}/rest/v1/${pathWithQuery}`, {
+    ...init,
+    headers: {
+      apikey: cfg.key,
+      Authorization: `Bearer ${cfg.key}`,
+      'Content-Type': 'application/json',
+      ...(init.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Supabase HTTP ${res.status}: ${errText.slice(0, 200)}`);
+  }
+  const text = await res.text();
+  return (text ? JSON.parse(text) : null) as T;
+}
+
+function loadLocalFileStore(): StoreData {
   try {
     if (fs.existsSync(STORE_FILE_PATH)) {
       const raw = fs.readFileSync(STORE_FILE_PATH, 'utf8');
@@ -80,6 +202,7 @@ function loadStore(): StoreData {
       return {
         candidates: Array.isArray(parsed.candidates) ? parsed.candidates : [],
         submissions: Array.isArray(parsed.submissions) ? parsed.submissions : [],
+        settings: parsed.settings,
       };
     }
   } catch {
@@ -88,7 +211,7 @@ function loadStore(): StoreData {
   return { candidates: [], submissions: [] };
 }
 
-function saveStore(data: StoreData): void {
+function saveLocalFileStore(data: StoreData): void {
   try {
     const dir = path.dirname(STORE_FILE_PATH);
     if (!fs.existsSync(dir)) {
@@ -98,6 +221,286 @@ function saveStore(data: StoreData): void {
   } catch (err) {
     console.warn('[Store] Persist warning:', err instanceof Error ? err.message : err);
   }
+}
+
+async function listCandidatesFromStore(): Promise<StoredCandidateInvite[]> {
+  const provider = getCloudDbProvider();
+  if (provider === 'upstash_redis') {
+    const raw = await upstashCommand<unknown>(['HGETALL', REDIS_CANDIDATES_KEY]);
+    return parseRedisHashValues<StoredCandidateInvite>(raw).sort(
+      (a, b) => Date.parse(b.createdAtIso || '') - Date.parse(a.createdAtIso || '')
+    );
+  }
+  if (provider === 'supabase') {
+    const rows = await supabaseFetch<Array<{ payload: StoredCandidateInvite }>>(
+      'axcela_kv_store?collection=eq.candidates&select=payload&order=updated_at.desc&limit=1000'
+    );
+    return (rows || [])
+      .map((r) => r.payload)
+      .filter(Boolean)
+      .sort((a, b) => Date.parse(b.createdAtIso || '') - Date.parse(a.createdAtIso || ''));
+  }
+  return loadLocalFileStore().candidates;
+}
+
+async function upsertCandidatesInStore(items: StoredCandidateInvite[]): Promise<number> {
+  const valid = items.filter((item) => item && item.id && item.email && item.pin);
+  if (valid.length === 0) return 0;
+
+  const provider = getCloudDbProvider();
+  if (provider === 'upstash_redis') {
+    const cmd: string[] = ['HSET', REDIS_CANDIDATES_KEY];
+    for (const item of valid) {
+      const normalized = { ...item, email: item.email.trim().toLowerCase() };
+      cmd.push(normalized.id, JSON.stringify(normalized));
+    }
+    await upstashCommand(cmd);
+    return valid.length;
+  }
+  if (provider === 'supabase') {
+    const now = new Date().toISOString();
+    const rows = valid.map((item) => ({
+      collection: 'candidates',
+      id: item.id,
+      payload: { ...item, email: item.email.trim().toLowerCase() },
+      updated_at: now,
+    }));
+    await supabaseFetch('axcela_kv_store?on_conflict=collection,id', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify(rows),
+    });
+    return valid.length;
+  }
+
+  const store = loadLocalFileStore();
+  const map = new Map<string, StoredCandidateInvite>();
+  for (const existing of store.candidates) map.set(existing.id, existing);
+  for (const item of valid) {
+    map.set(item.id, { ...item, email: item.email.trim().toLowerCase() });
+  }
+  store.candidates = Array.from(map.values())
+    .sort((a, b) => Date.parse(b.createdAtIso || '') - Date.parse(a.createdAtIso || ''))
+    .slice(0, 1000);
+  saveLocalFileStore(store);
+  return store.candidates.length;
+}
+
+async function deleteCandidateFromStore(id: string): Promise<void> {
+  const provider = getCloudDbProvider();
+  if (provider === 'upstash_redis') {
+    await upstashCommand(['HDEL', REDIS_CANDIDATES_KEY, id]);
+    return;
+  }
+  if (provider === 'supabase') {
+    await supabaseFetch(
+      `axcela_kv_store?collection=eq.candidates&id=eq.${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+    return;
+  }
+  const store = loadLocalFileStore();
+  store.candidates = store.candidates.filter((c) => c.id !== id);
+  saveLocalFileStore(store);
+}
+
+async function listSubmissionsFromStore(): Promise<StoredSubmission[]> {
+  const provider = getCloudDbProvider();
+  if (provider === 'upstash_redis') {
+    const raw = await upstashCommand<unknown>(['HGETALL', REDIS_SUBMISSIONS_KEY]);
+    return parseRedisHashValues<StoredSubmission>(raw).sort(
+      (a, b) => Date.parse(b.createdAtIso || '') - Date.parse(a.createdAtIso || '')
+    );
+  }
+  if (provider === 'supabase') {
+    const rows = await supabaseFetch<Array<{ payload: StoredSubmission }>>(
+      'axcela_kv_store?collection=eq.submissions&select=payload&order=updated_at.desc&limit=500'
+    );
+    return (rows || [])
+      .map((r) => r.payload)
+      .filter(Boolean)
+      .sort((a, b) => Date.parse(b.createdAtIso || '') - Date.parse(a.createdAtIso || ''));
+  }
+  return loadLocalFileStore().submissions;
+}
+
+async function getSubmissionByIdFromStore(id: string): Promise<StoredSubmission | null> {
+  const provider = getCloudDbProvider();
+  if (provider === 'upstash_redis') {
+    const raw = await upstashCommand<string | null>(['HGET', REDIS_SUBMISSIONS_KEY, id]);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as StoredSubmission;
+    } catch {
+      return null;
+    }
+  }
+  if (provider === 'supabase') {
+    const rows = await supabaseFetch<Array<{ payload: StoredSubmission }>>(
+      `axcela_kv_store?collection=eq.submissions&id=eq.${encodeURIComponent(id)}&select=payload&limit=1`
+    );
+    return rows?.[0]?.payload || null;
+  }
+  const store = loadLocalFileStore();
+  return store.submissions.find((s) => s.id === id) || null;
+}
+
+async function upsertSubmissionInStore(submission: StoredSubmission): Promise<void> {
+  const provider = getCloudDbProvider();
+  if (provider === 'upstash_redis') {
+    await upstashCommand(['HSET', REDIS_SUBMISSIONS_KEY, submission.id, JSON.stringify(submission)]);
+    const emailLower = (submission.learnerEmail || '').trim().toLowerCase();
+    if (emailLower) {
+      const candidates = await listCandidatesFromStore();
+      const matched = candidates.filter((c) => c.email.trim().toLowerCase() === emailLower);
+      if (matched.length > 0) {
+        await upsertCandidatesInStore(
+          matched.map((c) => ({
+            ...c,
+            status: 'completed' as const,
+            completedAtIso: submission.createdAtIso,
+            submissionId: submission.id,
+          }))
+        );
+      }
+    }
+    return;
+  }
+  if (provider === 'supabase') {
+    const now = new Date().toISOString();
+    await supabaseFetch('axcela_kv_store?on_conflict=collection,id', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([
+        {
+          collection: 'submissions',
+          id: submission.id,
+          payload: submission,
+          updated_at: now,
+        },
+      ]),
+    });
+    const emailLower = (submission.learnerEmail || '').trim().toLowerCase();
+    if (emailLower) {
+      const candidates = await listCandidatesFromStore();
+      const matched = candidates.filter((c) => c.email.trim().toLowerCase() === emailLower);
+      if (matched.length > 0) {
+        await upsertCandidatesInStore(
+          matched.map((c) => ({
+            ...c,
+            status: 'completed' as const,
+            completedAtIso: submission.createdAtIso,
+            submissionId: submission.id,
+          }))
+        );
+      }
+    }
+    return;
+  }
+
+  const store = loadLocalFileStore();
+  store.submissions = [
+    submission,
+    ...store.submissions.filter((s) => s.id !== submission.id),
+  ].slice(0, 500);
+  const emailLower = (submission.learnerEmail || '').trim().toLowerCase();
+  if (emailLower) {
+    store.candidates = store.candidates.map((c) =>
+      c.email.trim().toLowerCase() === emailLower
+        ? {
+            ...c,
+            status: 'completed',
+            completedAtIso: submission.createdAtIso,
+            submissionId: submission.id,
+          }
+        : c
+    );
+  }
+  saveLocalFileStore(store);
+}
+
+async function deleteSubmissionFromStore(id: string): Promise<void> {
+  const provider = getCloudDbProvider();
+  if (provider === 'upstash_redis') {
+    await upstashCommand(['HDEL', REDIS_SUBMISSIONS_KEY, id]);
+    return;
+  }
+  if (provider === 'supabase') {
+    await supabaseFetch(
+      `axcela_kv_store?collection=eq.submissions&id=eq.${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+    return;
+  }
+  const store = loadLocalFileStore();
+  store.submissions = store.submissions.filter((s) => s.id !== id);
+  saveLocalFileStore(store);
+}
+
+async function updateSubmissionWebhookInStore(
+  id: string,
+  webhookStatus: string,
+  webhookMessage?: string
+): Promise<boolean> {
+  const existing = await getSubmissionByIdFromStore(id);
+  if (!existing) return false;
+  const updated: StoredSubmission = {
+    ...existing,
+    webhookStatus,
+    ...(webhookMessage !== undefined ? { webhookMessage } : {}),
+  };
+  await upsertSubmissionInStore(updated);
+  return true;
+}
+
+async function getSettingsFromStore(): Promise<StoredPlatformSettings | null> {
+  const provider = getCloudDbProvider();
+  if (provider === 'upstash_redis') {
+    const raw = await upstashCommand<string | null>(['GET', REDIS_SETTINGS_KEY]);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as StoredPlatformSettings;
+    } catch {
+      return null;
+    }
+  }
+  if (provider === 'supabase') {
+    const rows = await supabaseFetch<Array<{ payload: StoredPlatformSettings }>>(
+      'axcela_kv_store?collection=eq.settings&id=eq.global&select=payload&limit=1'
+    );
+    return rows?.[0]?.payload || null;
+  }
+  return loadLocalFileStore().settings || null;
+}
+
+async function saveSettingsInStore(settings: StoredPlatformSettings): Promise<void> {
+  const next: StoredPlatformSettings = {
+    ...settings,
+    updatedAtIso: new Date().toISOString(),
+  };
+  const provider = getCloudDbProvider();
+  if (provider === 'upstash_redis') {
+    await upstashCommand(['SET', REDIS_SETTINGS_KEY, JSON.stringify(next)]);
+    return;
+  }
+  if (provider === 'supabase') {
+    await supabaseFetch('axcela_kv_store?on_conflict=collection,id', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([
+        {
+          collection: 'settings',
+          id: 'global',
+          payload: next,
+          updated_at: next.updatedAtIso,
+        },
+      ]),
+    });
+    return;
+  }
+  const store = loadLocalFileStore();
+  store.settings = next;
+  saveLocalFileStore(store);
 }
 
 function generateServerPin(length = 6): string {
@@ -111,7 +514,7 @@ function generateServerPin(length = 6): string {
 function requireLmsApiKey(req: Request, res: Response, next: NextFunction): void {
   const configuredKey = process.env.LMS_API_KEY?.trim();
   if (!configuredKey) {
-    // When LMS_API_KEY is not configured yet (local dev), allow same-origin calls cleanly
+    // When LMS_API_KEY is not configured yet (local dev), allow calls cleanly
     next();
     return;
   }
@@ -126,10 +529,16 @@ function requireLmsApiKey(req: Request, res: Response, next: NextFunction): void
     return;
   }
 
-  // Allow same-origin browser admin requests
+  // Allow same-origin browser Admin Portal requests (GET requests may omit Origin and send Sec-Fetch-Site / Referer)
   const origin = req.headers.origin;
+  const referer = req.headers.referer;
   const host = req.headers.host;
-  if (origin && host && origin.includes(host)) {
+  const secFetchSite = req.headers['sec-fetch-site'];
+  if (
+    secFetchSite === 'same-origin' ||
+    (origin && host && origin.includes(host)) ||
+    (referer && host && referer.includes(host))
+  ) {
     next();
     return;
   }
@@ -237,26 +646,37 @@ export function createApiApp() {
   });
 
   app.get('/api/health', (_req, res) => {
+    const provider = getCloudDbProvider();
     res.json({
       ok: true,
       platform: 'Axcela English Placement Test (CEPT)',
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
       lmsApiKeyConfigured: Boolean(process.env.LMS_API_KEY),
       emailProviderConfigured: Boolean(process.env.RESEND_API_KEY),
+      cloudDbConnected: provider !== 'local_file',
+      cloudDbProvider: provider,
+      isVercel: Boolean(process.env.VERCEL),
     });
   });
 
   app.get('/api/v1/health', (_req, res) => {
+    const provider = getCloudDbProvider();
     res.json({
       ok: true,
-      version: '1.0.0',
+      version: '1.1.0',
       platform: 'Axcela English Placement Test (CEPT)',
+      cloudDbConnected: provider !== 'local_file',
+      cloudDbProvider: provider,
       endpoints: [
         'POST /api/v1/candidates',
         'GET /api/v1/candidates',
         'POST /api/v1/candidates/verify',
         'GET /api/v1/submissions',
         'GET /api/v1/submissions/:id',
+        'DELETE /api/v1/submissions/:id',
+        'PATCH /api/v1/submissions/:id/webhook',
+        'GET /api/v1/settings',
+        'POST /api/v1/settings',
       ],
     });
   });
@@ -803,239 +1223,317 @@ Evaluate ALL parts thoroughly, transcribe & score every Speaking item in itemEva
    * POST /api/v1/candidates
    * Allows axcelaenglish/lms to create a candidate test account with a random 6-digit PIN.
    */
-  app.post('/api/v1/candidates', requireLmsApiKey, (req, res) => {
-    const { email, fullName, organization, examForm, testMode, pin, ccEmails, note } = req.body as {
-      email?: string;
-      fullName?: string;
-      organization?: string;
-      examForm?: string;
-      testMode?: string;
-      pin?: string;
-      ccEmails?: string[];
-      note?: string;
-    };
+  app.post('/api/v1/candidates', requireLmsApiKey, async (req, res) => {
+    try {
+      const { email, fullName, organization, examForm, testMode, testScope, pin, ccEmails, note } =
+        req.body as {
+          email?: string;
+          fullName?: string;
+          organization?: string;
+          examForm?: string;
+          testMode?: string;
+          testScope?: string;
+          pin?: string;
+          ccEmails?: string[];
+          note?: string;
+        };
 
-    const cleanEmail = (email || '').trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      res.status(400).json({ ok: false, error: 'Valid candidate email is required.' });
-      return;
+      const cleanEmail = (email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        res.status(400).json({ ok: false, error: 'Valid candidate email is required.' });
+        return;
+      }
+
+      const allowedForms = new Set(['AUTO', 'Form A', 'Form B', 'Form C', 'Form D', 'Form E']);
+      const resolvedMode = testMode === 'comprehensive' ? 'comprehensive' : 'standard';
+      const resolvedScope =
+        testScope === 'part1_only' || testScope === 'part2_only' ? testScope : 'full';
+      const resolvedForm = examForm && allowedForms.has(examForm) ? examForm : 'AUTO';
+      const resolvedName =
+        (fullName || '').trim() ||
+        cleanEmail
+          .split('@')[0]
+          .replace(/[._-]+/g, ' ')
+          .replace(/\b\w/g, (c) => c.toUpperCase());
+
+      const candidate: StoredCandidateInvite = {
+        id: `inv_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        email: cleanEmail,
+        fullName: resolvedName,
+        organization: (organization || '').trim(),
+        pin: (pin || '').replace(/\D/g, '').slice(0, 8) || generateServerPin(6),
+        examForm: resolvedForm,
+        testMode: resolvedMode,
+        testScope: resolvedScope,
+        status: 'pending',
+        createdAtIso: new Date().toISOString(),
+        ...(Array.isArray(ccEmails) && ccEmails.length > 0 ? { ccEmails } : {}),
+        ...(note ? { note: String(note).slice(0, 400) } : {}),
+      };
+
+      await upsertCandidatesInStore([candidate]);
+
+      const baseUrl = (
+        process.env.APP_URL || `https://${req.headers.host || 'axcela-test.vercel.app'}`
+      ).replace(/\/+$/, '');
+      const testLink = `${baseUrl}/?email=${encodeURIComponent(candidate.email)}`;
+      const scopeLabel =
+        resolvedScope === 'part1_only'
+          ? `Phần 1: Nghe – Đọc – Ngữ pháp (${resolvedMode === 'comprehensive' ? '40–50 phút' : '20–25 phút'})`
+          : resolvedScope === 'part2_only'
+          ? 'Phần 2: Speaking AI (10–12 phút)'
+          : `Full Test 4 kỹ năng (${resolvedMode === 'comprehensive' ? '50–60 phút' : '25–35 phút'})`;
+      const shortMessage = `Chào ${candidate.fullName}, Axcela gửi link làm bài Axcela English Placement Test — ${scopeLabel}: ${testLink} | Email: ${candidate.email} | Mã PIN: ${candidate.pin}. Lưu ý: dùng máy tính (Chrome/Edge), kiểm tra loa${resolvedScope === 'part1_only' ? '' : ' & micro'}, không chuyển tab.`;
+
+      res.status(201).json({
+        ok: true,
+        candidate,
+        testLink,
+        shortMessage,
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to create candidate.';
+      console.error('[API POST /v1/candidates]', msg);
+      res.status(500).json({ ok: false, error: msg });
     }
-
-    const allowedForms = new Set(['AUTO', 'Form A', 'Form B', 'Form C', 'Form D', 'Form E']);
-    const resolvedMode = testMode === 'comprehensive' ? 'comprehensive' : 'standard';
-    const resolvedForm =
-      resolvedMode === 'comprehensive'
-        ? 'AUTO'
-        : examForm && allowedForms.has(examForm)
-        ? examForm
-        : 'AUTO';
-    const resolvedName =
-      (fullName || '').trim() ||
-      cleanEmail
-        .split('@')[0]
-        .replace(/[._-]+/g, ' ')
-        .replace(/\b\w/g, (c) => c.toUpperCase());
-
-    const candidate: StoredCandidateInvite = {
-      id: `inv_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
-      email: cleanEmail,
-      fullName: resolvedName,
-      organization: (organization || '').trim(),
-      pin: (pin || '').replace(/\D/g, '').slice(0, 8) || generateServerPin(6),
-      examForm: resolvedForm,
-      testMode: resolvedMode,
-      status: 'pending',
-      createdAtIso: new Date().toISOString(),
-      ...(Array.isArray(ccEmails) && ccEmails.length > 0 ? { ccEmails } : {}),
-      ...(note ? { note: String(note).slice(0, 400) } : {}),
-    };
-
-    const store = loadStore();
-    store.candidates = [candidate, ...store.candidates.filter((c) => c.id !== candidate.id)].slice(
-      0,
-      1000
-    );
-    saveStore(store);
-
-    const baseUrl = (
-      process.env.APP_URL || `https://${req.headers.host || 'axcela-test.vercel.app'}`
-    ).replace(/\/+$/, '');
-    const testLink = `${baseUrl}/?email=${encodeURIComponent(candidate.email)}`;
-    const shortMessage = `Chào ${candidate.fullName}, Axcela gửi link làm bài Axcela English Placement Test (25–35 phút): ${testLink} | Email: ${candidate.email} | Mã PIN: ${candidate.pin}. Lưu ý: dùng máy tính (Chrome/Edge), bật loa & micro, không chuyển tab.`;
-
-    res.status(201).json({
-      ok: true,
-      candidate,
-      testLink,
-      shortMessage,
-    });
   });
 
   /**
    * GET /api/v1/candidates
    * List candidate invites (filterable by email, organization, status, limit).
    */
-  app.get('/api/v1/candidates', requireLmsApiKey, (req, res) => {
-    const emailQ = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
-    const orgQ =
-      typeof req.query.organization === 'string' ? req.query.organization.trim().toLowerCase() : '';
-    const statusQ = typeof req.query.status === 'string' ? req.query.status.trim() : '';
-    const maxItems = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
+  app.get('/api/v1/candidates', requireLmsApiKey, async (req, res) => {
+    try {
+      const emailQ = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
+      const orgQ =
+        typeof req.query.organization === 'string' ? req.query.organization.trim().toLowerCase() : '';
+      const statusQ = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+      const maxItems = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
 
-    const store = loadStore();
-    let list = store.candidates;
-    if (emailQ) list = list.filter((c) => c.email.toLowerCase().includes(emailQ));
-    if (orgQ) list = list.filter((c) => (c.organization || '').toLowerCase().includes(orgQ));
-    if (statusQ) list = list.filter((c) => c.status === statusQ);
+      let list = await listCandidatesFromStore();
+      if (emailQ) list = list.filter((c) => c.email.toLowerCase().includes(emailQ));
+      if (orgQ) list = list.filter((c) => (c.organization || '').toLowerCase().includes(orgQ));
+      if (statusQ) list = list.filter((c) => c.status === statusQ);
 
-    res.json({
-      ok: true,
-      total: list.length,
-      candidates: list.slice(0, maxItems),
-    });
+      res.json({
+        ok: true,
+        total: list.length,
+        candidates: list.slice(0, maxItems),
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to load candidates.';
+      console.error('[API GET /v1/candidates]', msg);
+      res.status(500).json({ ok: false, error: msg });
+    }
   });
 
   /**
    * POST /api/v1/candidates/sync
-   * Syncs candidate invites created in the Admin Dashboard to the server store.
+   * Syncs candidate invites created in the Admin Dashboard to the shared Cloud DB store.
    */
-  app.post('/api/v1/candidates/sync', (req, res) => {
-    const { candidates } = req.body as { candidates?: StoredCandidateInvite[] };
-    if (!Array.isArray(candidates)) {
-      res.status(400).json({ ok: false, error: 'candidates array is required.' });
-      return;
-    }
-    const store = loadStore();
-    const map = new Map<string, StoredCandidateInvite>();
-    for (const item of store.candidates) map.set(item.id, item);
-    for (const item of candidates) {
-      if (item && item.id && item.email && item.pin) {
-        map.set(item.id, {
-          ...item,
-          email: item.email.trim().toLowerCase(),
-        });
+  app.post('/api/v1/candidates/sync', async (req, res) => {
+    try {
+      const { candidates } = req.body as { candidates?: StoredCandidateInvite[] };
+      if (!Array.isArray(candidates)) {
+        res.status(400).json({ ok: false, error: 'candidates array is required.' });
+        return;
       }
+      const count = await upsertCandidatesInStore(candidates);
+      res.json({ ok: true, count });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to sync candidates.';
+      console.error('[API POST /v1/candidates/sync]', msg);
+      res.status(500).json({ ok: false, error: msg });
     }
-    store.candidates = Array.from(map.values())
-      .sort((a, b) => new Date(b.createdAtIso).getTime() - new Date(a.createdAtIso).getTime())
-      .slice(0, 1000);
-    saveStore(store);
-    res.json({ ok: true, count: store.candidates.length });
   });
 
   /**
    * DELETE /api/v1/candidates/:id
    */
-  app.delete('/api/v1/candidates/:id', requireLmsApiKey, (req, res) => {
-    const id = req.params.id;
-    const store = loadStore();
-    store.candidates = store.candidates.filter((c) => c.id !== id);
-    saveStore(store);
-    res.json({ ok: true });
+  app.delete('/api/v1/candidates/:id', requireLmsApiKey, async (req, res) => {
+    try {
+      await deleteCandidateFromStore(String(req.params.id));
+      res.json({ ok: true });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to delete candidate.';
+      console.error('[API DELETE /v1/candidates/:id]', msg);
+      res.status(500).json({ ok: false, error: msg });
+    }
   });
 
   /**
    * POST /api/v1/candidates/verify
    * Public endpoint used by learners on the test Check-In screen to verify Email + 6-digit PIN.
    */
-  app.post('/api/v1/candidates/verify', (req, res) => {
-    const { email, pin } = req.body as { email?: string; pin?: string };
-    const cleanEmail = (email || '').trim().toLowerCase();
-    const cleanPin = (pin || '').trim();
-    if (!cleanEmail || !cleanPin) {
-      res.status(400).json({ valid: false, error: 'Email and PIN are required.' });
-      return;
+  app.post('/api/v1/candidates/verify', async (req, res) => {
+    try {
+      const { email, pin } = req.body as { email?: string; pin?: string };
+      const cleanEmail = (email || '').trim().toLowerCase();
+      const cleanPin = (pin || '').trim();
+      if (!cleanEmail || !cleanPin) {
+        res.status(400).json({ valid: false, error: 'Email and PIN are required.' });
+        return;
+      }
+
+      const candidates = await listCandidatesFromStore();
+      const match = candidates.find(
+        (c) => c.email.trim().toLowerCase() === cleanEmail && c.pin.trim() === cleanPin
+      );
+
+      if (!match) {
+        res.status(404).json({ valid: false, error: 'Invalid email or PIN.' });
+        return;
+      }
+
+      res.json({
+        valid: true,
+        candidate: match,
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'PIN verification failed.';
+      console.error('[API POST /v1/candidates/verify]', msg);
+      res.status(500).json({ valid: false, error: msg });
     }
-
-    const store = loadStore();
-    const match = store.candidates.find(
-      (c) => c.email.trim().toLowerCase() === cleanEmail && c.pin.trim() === cleanPin
-    );
-
-    if (!match) {
-      res.status(404).json({ valid: false, error: 'Invalid email or PIN.' });
-      return;
-    }
-
-    res.json({
-      valid: true,
-      candidate: match,
-    });
   });
 
   /**
    * POST /api/v1/submissions/sync
-   * Mirrors completed test submissions so axcelaenglish/lms can pull them via GET /api/v1/submissions.
+   * Persists completed test submissions (4-skill scores, Radar, AI diagnostic report)
+   * into the shared Cloud DB so any Admin and axcelaenglish/lms see them immediately.
    */
-  app.post('/api/v1/submissions/sync', (req, res) => {
-    const { submission } = req.body as { submission?: StoredSubmission };
-    if (!submission || !submission.id) {
-      res.status(400).json({ ok: false, error: 'Valid submission payload is required.' });
-      return;
+  app.post('/api/v1/submissions/sync', async (req, res) => {
+    try {
+      const { submission } = req.body as { submission?: StoredSubmission };
+      if (!submission || !submission.id) {
+        res.status(400).json({ ok: false, error: 'Valid submission payload is required.' });
+        return;
+      }
+      await upsertSubmissionInStore(submission);
+      res.json({ ok: true, id: submission.id });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to sync submission.';
+      console.error('[API POST /v1/submissions/sync]', msg);
+      res.status(500).json({ ok: false, error: msg });
     }
-    const store = loadStore();
-    store.submissions = [
-      submission,
-      ...store.submissions.filter((s) => s.id !== submission.id),
-    ].slice(0, 500);
-
-    // Also update matching candidate status to completed
-    const emailLower = (submission.learnerEmail || '').trim().toLowerCase();
-    if (emailLower) {
-      store.candidates = store.candidates.map((c) =>
-        c.email.trim().toLowerCase() === emailLower
-          ? {
-              ...c,
-              status: 'completed',
-              completedAtIso: submission.createdAtIso,
-              submissionId: submission.id,
-            }
-          : c
-      );
-    }
-
-    saveStore(store);
-    res.json({ ok: true, id: submission.id });
   });
 
   /**
    * GET /api/v1/submissions
-   * LMS endpoint to fetch completed CEFR placement scores (filterable by email, organization, since, limit).
+   * Admin & LMS endpoint to fetch completed CEFR placement scores (filterable by email, organization, since, limit).
    */
-  app.get('/api/v1/submissions', requireLmsApiKey, (req, res) => {
-    const emailQ = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
-    const orgQ =
-      typeof req.query.organization === 'string' ? req.query.organization.trim().toLowerCase() : '';
-    const sinceQ = typeof req.query.since === 'string' ? Date.parse(req.query.since) : NaN;
-    const maxItems = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+  app.get('/api/v1/submissions', requireLmsApiKey, async (req, res) => {
+    try {
+      const emailQ = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
+      const orgQ =
+        typeof req.query.organization === 'string' ? req.query.organization.trim().toLowerCase() : '';
+      const sinceQ = typeof req.query.since === 'string' ? Date.parse(req.query.since) : NaN;
+      const maxItems = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
 
-    const store = loadStore();
-    let list = store.submissions;
-    if (emailQ) list = list.filter((s) => (s.learnerEmail || '').toLowerCase().includes(emailQ));
-    if (orgQ) list = list.filter((s) => (s.organization || '').toLowerCase().includes(orgQ));
-    if (!Number.isNaN(sinceQ)) {
-      list = list.filter((s) => Date.parse(s.createdAtIso || '') >= sinceQ);
+      let list = await listSubmissionsFromStore();
+      if (emailQ) list = list.filter((s) => (s.learnerEmail || '').toLowerCase().includes(emailQ));
+      if (orgQ) list = list.filter((s) => (s.organization || '').toLowerCase().includes(orgQ));
+      if (!Number.isNaN(sinceQ)) {
+        list = list.filter((s) => Date.parse(s.createdAtIso || '') >= sinceQ);
+      }
+
+      res.json({
+        ok: true,
+        total: list.length,
+        submissions: list.slice(0, maxItems),
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to load submissions.';
+      console.error('[API GET /v1/submissions]', msg);
+      res.status(500).json({ ok: false, error: msg });
     }
-
-    res.json({
-      ok: true,
-      total: list.length,
-      submissions: list.slice(0, maxItems),
-    });
   });
 
   /**
    * GET /api/v1/submissions/:id
    * LMS endpoint to fetch full diagnostic report for a single placement test submission.
    */
-  app.get('/api/v1/submissions/:id', requireLmsApiKey, (req, res) => {
-    const store = loadStore();
-    const found = store.submissions.find((s) => s.id === req.params.id);
-    if (!found) {
-      res.status(404).json({ ok: false, error: 'Submission not found.' });
-      return;
+  app.get('/api/v1/submissions/:id', requireLmsApiKey, async (req, res) => {
+    try {
+      const found = await getSubmissionByIdFromStore(String(req.params.id));
+      if (!found) {
+        res.status(404).json({ ok: false, error: 'Submission not found.' });
+        return;
+      }
+      res.json({ ok: true, submission: found });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to load submission.';
+      console.error('[API GET /v1/submissions/:id]', msg);
+      res.status(500).json({ ok: false, error: msg });
     }
-    res.json({ ok: true, submission: found });
+  });
+
+  /**
+   * DELETE /api/v1/submissions/:id
+   */
+  app.delete('/api/v1/submissions/:id', requireLmsApiKey, async (req, res) => {
+    try {
+      await deleteSubmissionFromStore(String(req.params.id));
+      res.json({ ok: true });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to delete submission.';
+      console.error('[API DELETE /v1/submissions/:id]', msg);
+      res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  /**
+   * PATCH /api/v1/submissions/:id/webhook
+   */
+  app.patch('/api/v1/submissions/:id/webhook', requireLmsApiKey, async (req, res) => {
+    try {
+      const { webhookStatus, webhookMessage } = req.body as {
+        webhookStatus?: string;
+        webhookMessage?: string;
+      };
+      if (!webhookStatus) {
+        res.status(400).json({ ok: false, error: 'webhookStatus is required.' });
+        return;
+      }
+      const updated = await updateSubmissionWebhookInStore(
+        String(req.params.id),
+        webhookStatus,
+        webhookMessage
+      );
+      res.json({ ok: updated });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to update webhook status.';
+      console.error('[API PATCH /v1/submissions/:id/webhook]', msg);
+      res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  /**
+   * GET /api/v1/settings & POST /api/v1/settings
+   * Syncs global platform settings (default CC, webhook URL, public test URL, require PIN) across admins.
+   */
+  app.get('/api/v1/settings', requireLmsApiKey, async (_req, res) => {
+    try {
+      const settings = await getSettingsFromStore();
+      res.json({ ok: true, settings });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to load settings.';
+      res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  app.post('/api/v1/settings', requireLmsApiKey, async (req, res) => {
+    try {
+      const { settings } = req.body as { settings?: StoredPlatformSettings };
+      if (!settings || typeof settings !== 'object') {
+        res.status(400).json({ ok: false, error: 'settings object is required.' });
+        return;
+      }
+      await saveSettingsInStore(settings);
+      res.json({ ok: true });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to save settings.';
+      res.status(500).json({ ok: false, error: msg });
+    }
   });
 
   // ==================== EMAIL INVITE SENDING (SINGLE + BULK WITH CC) ====================

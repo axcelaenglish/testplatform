@@ -19,6 +19,10 @@ export function CompletionView({
   const triple = submission.part1Summary.tripleCheck;
   const missed = submission.part1Summary.missedLearningPoints || [];
 
+  const scope = submission.testScope || 'full';
+  const isPart1Only = scope === 'part1_only';
+  const isPart2Only = scope === 'part2_only';
+
   return (
     <main className="max-w-[1060px] mx-auto px-6 py-10 space-y-8">
       {/* Executive Completion Banner + 4-Skill Radar Chart */}
@@ -27,7 +31,13 @@ export function CompletionView({
           <div className="lg:col-span-7 space-y-4">
             <p className="text-xs font-semibold text-[#0E7C4B]">
               Đã hoàn thành bài kiểm tra · Kết quả đã được ghi nhận
-              {submission.testMode === 'comprehensive' ? ' (Bản Toàn Diện)' : ''}
+              {isPart1Only
+                ? ' (Phần 1: Listening · Reading · Use of Language)'
+                : isPart2Only
+                ? ' (Phần 2: AI Speaking)'
+                : submission.testMode === 'comprehensive'
+                ? ' (Full 4 kỹ năng · Bản Toàn Diện)'
+                : ' (Full 4 kỹ năng)'}
             </p>
 
             <div>
@@ -35,15 +45,22 @@ export function CompletionView({
                 Chúc mừng, {submission.learnerName}
               </h1>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Dưới đây là kết quả đánh giá năng lực CEFR 4 kỹ năng cùng phân tích chi tiết các
-                điểm kiến thức cần cải thiện.
+                {isPart1Only
+                  ? 'Dưới đây là kết quả đánh giá CEFR Phần 1 (Listening, Reading, Use of Language) cùng phân tích chi tiết các điểm kiến thức cần cải thiện.'
+                  : isPart2Only
+                  ? 'Dưới đây là kết quả đánh giá CEFR Phần 2 (AI Speaking) theo 4 tiêu chí chấm điểm cùng góp ý nâng cấp diễn đạt.'
+                  : 'Dưới đây là kết quả đánh giá năng lực CEFR 4 kỹ năng cùng phân tích chi tiết các điểm kiến thức cần cải thiện.'}
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-4 pt-1">
               <div className="px-5 py-3.5 bg-[#13294B] text-white rounded-xl text-center min-w-[165px]">
                 <p className="text-[11px] font-medium text-slate-300 mb-0.5">
-                  Trình độ tổng quan (CEFR)
+                  {isPart1Only
+                    ? 'Trình độ Phần 1 (CEFR)'
+                    : isPart2Only
+                    ? 'Trình độ Speaking (CEFR)'
+                    : 'Trình độ tổng quan (CEFR)'}
                 </p>
                 <p className="font-mono-tabular text-3xl font-bold text-white">
                   {submission.overallBand}
@@ -52,17 +69,43 @@ export function CompletionView({
 
               <div className="grid grid-cols-2 gap-2.5 flex-1 min-w-[240px]">
                 {[
-                  { label: 'Use of Language', value: submission.useOfEnglishBand },
-                  { label: 'Reading', value: submission.readingBand },
-                  { label: 'Listening', value: submission.listeningBand },
-                  { label: 'Speaking', value: submission.speakingBand },
+                  {
+                    label: 'Use of Language',
+                    value: isPart2Only ? 'Không thi' : submission.useOfEnglishBand,
+                    muted: isPart2Only,
+                  },
+                  {
+                    label: 'Reading',
+                    value: isPart2Only ? 'Không thi' : submission.readingBand,
+                    muted: isPart2Only,
+                  },
+                  {
+                    label: 'Listening',
+                    value: isPart2Only ? 'Không thi' : submission.listeningBand,
+                    muted: isPart2Only,
+                  },
+                  {
+                    label: 'Speaking',
+                    value: isPart1Only ? 'Không thi' : submission.speakingBand,
+                    muted: isPart1Only,
+                  },
                 ].map((sk) => (
                   <div
                     key={sk.label}
-                    className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between"
+                    className={`px-3.5 py-2.5 border rounded-lg flex items-center justify-between ${
+                      sk.muted
+                        ? 'bg-slate-50/50 border-slate-200/70 text-slate-400'
+                        : 'bg-slate-50 border-slate-200'
+                    }`}
                   >
-                    <span className="text-xs text-slate-600">{sk.label}</span>
-                    <span className="font-mono-tabular text-sm font-bold text-[#13294B]">
+                    <span className={`text-xs ${sk.muted ? 'text-slate-400' : 'text-slate-600'}`}>
+                      {sk.label}
+                    </span>
+                    <span
+                      className={`font-mono-tabular text-sm font-bold ${
+                        sk.muted ? 'text-slate-400 font-normal text-xs' : 'text-[#13294B]'
+                      }`}
+                    >
                       {sk.value}
                     </span>
                   </div>

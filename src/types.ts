@@ -251,11 +251,13 @@ export interface TestSubmission {
   webhookStatus: 'not_configured' | 'synced' | 'failed';
   webhookMessage?: string;
   testMode?: TestMode;
+  testScope?: TestScope;
   status: 'completed';
   createdAtIso: string;
 }
 
 export type CandidateExamFormChoice = ExamFormId | 'AUTO';
+export type TestScope = 'full' | 'part1_only' | 'part2_only';
 
 export interface CandidateInvite {
   id: string;
@@ -265,6 +267,7 @@ export interface CandidateInvite {
   pin: string; // 6-digit random numeric PIN
   examForm: CandidateExamFormChoice;
   testMode?: TestMode; // 'standard' (25-35m) or 'comprehensive' (50-60m, 85-100 items)
+  testScope?: TestScope; // 'full' (Part 1 + 2), 'part1_only' (L/R/UoL), 'part2_only' (Speaking)
   status: 'pending' | 'sent' | 'completed';
   createdAtIso: string;
   sentAtIso?: string;
